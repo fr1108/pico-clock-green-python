@@ -1,0 +1,220 @@
+"""The box itself: decides what is on screen, and handles buttons and commands."""
+import asyncio
+import json
+import time
+
+from .display import Display
+from .font import render
+from .modes import MODES
+
+BRIGHTNESS = (0.01, 0.08, 0.3, 1.0)
+AUTO = "auto"
+STATE_FILE = "state.json"
+HOLD_MS = 600
+
+
+class Box:
+    def __init__(self, hw, settings):
+        self.hw = hw
+        self.settings = settings
+        self.display = Display(hw, settings.SCROLL_SPEED)
+        self.modes = {m.name: m() for m in MODES}
+        self.timer = self.modes["timer"]
+        self.news = []  # (source, headline)
+        self.weather = None
+        self.pinned = None  # a mode name, or None to rotate
+        self.brightness = AUTO
+        self.current = None
+        self._rotation = 0
+        self._alerts = []
+        self._task = None
+        self._load()
+
+    # Saved state
+
+    def _load(self):
+        state = {}
+        try:
+            with open(STATE_FILE) as f:
+                state = json.load(f)
+        except (OSError, ValueError):
+            pass
+        self.message = state.get("message", "")
+        self.utc_offset = state.get("utc_offset")
+
+    def _save(self):
+        with open(STATE_FILE, "w") as f:
+            json.dump({"message": self.message, "utc_offset": self.utc_offset}, f)
+
+    def set_utc_offset(self, seconds):
+        if seconds != self.utc_offset:
+            self.utc_offset = seconds
+            self._save()
+
+    # Choosing what to show
+
+    def restart(self):
+        """Drop whatever is on screen and choose again."""
+        if self._task:
+            self._task.cancel()
+
+    def pick(self, name):
+        """Stay on one mode, or rotate if `name` is None."""
+        self.pinned = name
+        self.restart()
+
+    def alert(self, text, times=1, beep=False):
+        """Interrupt with `text`, then carry on."""
+        if len(self._alerts) < 10:
+            self._alerts.append((text, times, beep))
+        self.restart()
+
+    def next_mode(self):
+        names = [None] + [m.name for m in MODES]
+        name = names[(names.index(self.pinned) + 1) % len(names)]
+        self.alert(name or "auto")
+        self.pick(name)
+
+    async def _alert(self, text, times, beep):
+        if beep:
+            try:
+                for _ in range(3):
+                    self.hw.buzzer(True)
+                    await asyncio.sleep_ms(150)
+                    self.hw.buzzer(False)
+                    await asyncio.sleep_ms(100)
+            finally:
+                self.hw.buzzer(False)
+        columns = render(text)
+        for _ in range(times):
+            await self.display.scroll(columns)
+
+    async def _turn(self):
+        if self._alerts:
+            await self._alert(*self._alerts.pop(0))
+            return
+        name = self.pinned
+        if name is None:
+            rotation = self.settings.ROTATION
+            name = rotation[self._rotation % len(rotation)]
+            self._rotation = (self._rotation + 1) % len(rotation)
+        self.current = name
+        mode = self.modes[name]
+        shown = await mode.show(self)
+        if shown is False and self.pinned and mode.empty:
+            await self.display.scroll(render(mode.empty))
+
+    async def _show_forever(self):
+        while True:
+            for light in ("C", "AM", "PM"):
+                self.display.light(light, False)
+            self._task = asyncio.create_task(self._turn())
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                print("Display error:", repr(e))
+                await asyncio.sleep(1)
+            await asyncio.sleep_ms(20)
+
+    # Commands, shared by the web page and USB
+
+    def command(self, c):
+        """Carry out a dict such as {"say": "Tea's ready"}. Raises ValueError if it's wrong."""
+        if not isinstance(c, dict):
+            raise ValueError("expected an object")
+        for key in c:
+            if key not in ("say", "times", "beep", "message", "mode", "brightness",
+                           "timer", "news", "weather", "time"):
+                raise ValueError("unknown command: %s" % key)
+        if "mode" in c and c["mode"] != AUTO and c["mode"] not in self.modes:
+            raise ValueError("unknown mode")
+        if "brightness" in c and c["brightness"] not in (AUTO, 0, 1, 2, 3):
+            raise ValueError("brightness is 0 to 3, or auto")
+        if "timer" in c and not (isinstance(c["timer"], int) and 1 <= c["timer"] <= 99):
+            raise ValueError("timer is 1 to 99 minutes")
+
+        if "news" in c:
+            self.news = [(str(s), str(t)) for s, t in c["news"]][:50]
+        if "weather" in c:
+            self.weather = c["weather"]
+        if "time" in c:  # local time, as [year, month, day, hour, minute, second]
+            y, mo, d, h, m, s = c["time"]
+            self.hw.set_clock(time.mktime((y, mo, d, h, m, s, 0, 0)))
+        if "message" in c:
+            self.message = str(c["message"])[:500]
+            self._save()
+        if "brightness" in c:
+            self.brightness = c["brightness"]
+        if "timer" in c:
+            self.timer.set(c["timer"])
+            self.timer.start()
+            self.pick("timer")
+        if "mode" in c:
+            self.pick(None if c["mode"] == AUTO else c["mode"])
+        if c.get("say"):
+            times = c.get("times", 1)
+            if not isinstance(times, int):
+                raise ValueError("times is a number")
+            self.alert(str(c["say"])[:500], min(max(times, 1), 10), bool(c.get("beep")))
+
+    def status(self):
+        return {
+            "mode": self.pinned or AUTO,
+            "showing": self.current,
+            "message": self.message,
+            "brightness": self.brightness,
+            "headlines": len(self.news),
+            "weather": self.weather is not None,
+            "modes": [AUTO] + [m.name for m in MODES],
+        }
+
+    # Background jobs
+
+    def _press(self, button, held):
+        mode = self.modes[self.current] if self.current else None
+        if button == 0:
+            self.pick(None) if held else self.next_mode()
+        elif button == 1 and mode:
+            mode.hold_middle(self) if held else mode.middle(self)
+        elif button == 2 and not (mode and mode.bottom(self)):
+            levels = (AUTO, 0, 1, 2, 3)
+            self.brightness = levels[(levels.index(self.brightness) + 1) % 5]
+
+    async def _buttons(self):
+        down = [None] * 3  # when each was pressed; -1 once a hold has been acted on
+        while True:
+            for b in range(3):
+                now = time.ticks_ms()
+                if self.hw.pressed(b):
+                    if down[b] is None:
+                        down[b] = now
+                    elif down[b] != -1 and time.ticks_diff(now, down[b]) >= HOLD_MS:
+                        down[b] = -1
+                        self._press(b, True)
+                elif down[b] is not None:
+                    if down[b] != -1:
+                        self._press(b, False)
+                    down[b] = None
+            await asyncio.sleep_ms(20)
+
+    async def _housekeeping(self):
+        smooth = self.hw.darkness()
+        while True:
+            self.display.weekday(time.localtime()[6])
+            self.display.light("countdown", self.timer.running)
+            self.display.light("auto", self.brightness == AUTO)
+            smooth += (self.hw.darkness() - smooth) // 4
+            if self.brightness == AUTO:
+                level = 0 if smooth > 60000 else 1 if smooth > 58000 else 2 if smooth > 40000 else 3
+            else:
+                level = self.brightness
+            self.hw.brightness(BRIGHTNESS[level])
+            if self.timer.finished():
+                self.alert("Time's up!", 2, True)
+            await asyncio.sleep_ms(250)
+
+    async def run(self, *jobs):
+        """Run the box, along with any extra coroutines."""
+        await asyncio.gather(self._show_forever(), self._buttons(), self._housekeeping(), *jobs)

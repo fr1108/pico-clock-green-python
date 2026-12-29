@@ -1,0 +1,47 @@
+{
+ "saved": "29 December 2026",
+ "news": [
+  [
+   "BBC News",
+   "Snow and ice warnings for parts of UK as colder weather set to arrive"
+  ],
+  [
+   "BBC News",
+   "Discount retailer Poundstretcher on brink of administration"
+  ],
+  [
+   "BBC News",
+   "Harry Potter series reaches 46.8m global viewers, HBO owners say"
+  ],
+  [
+   "BBC News",
+   "Be vigilant for end-of-year heart attack spike, NHS warns"
+  ],
+  [
+   "BBC News",
+   "Eleven-year-old becomes Mongolia's top Buddhist leader"
+  ],
+  [
+   "BBC News",
+   "Small boat arrivals fell in 2026 - what might be behind the drop?"
+  ]
+ ],
+ "weather": {
+  "place": "London",
+  "temp": 11,
+  "code": 51,
+  "wind": 21,
+  "today": {
+   "code": 51,
+   "high": 12,
+   "low": 7,
+   "rain": 55
+  },
+  "tomorrow": {
+   "code": 51,
+   "high": 11,
+   "low": 5,
+   "rain": 90
+  }
+ }
+}

@@ -1,0 +1,252 @@
+"""Run with the Unix build of MicroPython, from the top folder:
+
+    micropython tests/test_box.py
+"""
+import sys
+
+sys.path[:0] = [".", "tests"]
+import asyncio
+import json
+import os
+
+from fake import FakeHardware
+from ledbox import box as box_module
+from ledbox import feeds, font, net, settings, web
+
+box_module.STATE_FILE = "/tmp/ledbox-test-state.json"
+try:
+    os.remove(box_module.STATE_FILE)
+except OSError:
+    pass
+
+RSS = """<rss><channel><title>Not a headline</title><item><title><![CDATA[Tea & "cake"]]></title>
+<description>x</description></item><item><title>Caf\u00e9 &#163;5 &amp; up</title></item>
+<item><title>Third</title></item></channel></rss>""".encode()
+
+FORECAST = {
+    "utc_offset_seconds": 3600,
+    "current": {"temperature_2m": -4.6, "weather_code": 61, "wind_speed_10m": 12.2},
+    "daily": {
+        "weather_code": [61, 3], "temperature_2m_max": [2.4, 5.0],
+        "temperature_2m_min": [-6.0, 1.0], "precipitation_probability_max": [80, None],
+    },
+}
+
+
+def test_headlines_at_every_chunk_size():
+    for size in range(1, len(RSS) + 1):
+        h = feeds.Headlines(10)
+        for i in range(0, len(RSS), size):
+            h.feed(RSS[i:i + size])
+        assert h.titles == ['Tea & "cake"', "Caf\u00e9 \u00a35 & up", "Third"], (size, h.titles)
+    h = feeds.Headlines(1)
+    assert h.feed(RSS) and len(h.titles) == 1
+
+
+def test_unescape():
+    assert feeds.unescape("AT&T; a & b &bogus; &#x41;&lt;") == "AT&T; a & b &bogus; A<"
+
+
+def test_font():
+    assert len(font.render_time(12, 34)) == len(font.render_time(12, 34, False)) == 22
+    assert font.render("\u201cna\u00efve\u201d\u2026") == font.render('"naive"...')
+    assert font.render("\u6f22") == font.render("?")
+    assert font.render("") == b""
+
+
+def new_box():
+    settings.CLOCK_SECONDS = 1
+    settings.SCROLL_SPEED = 200
+    settings.ROTATION = ("clock", "weather", "news", "message")
+    return box_module.Box(FakeHardware(), settings)
+
+
+async def running(box, check):
+    task = asyncio.create_task(box.run())
+    try:
+        await asyncio.sleep_ms(100)
+        await check(box)
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+async def press(box, button, ms=60):
+    box.hw.down[button] = True
+    await asyncio.sleep_ms(ms)
+    box.hw.down[button] = False
+    await asyncio.sleep_ms(80)
+
+
+async def test_buttons():
+    async def check(box):
+        assert box.current == "clock"
+        await press(box, 0)
+        assert box.pinned == "clock"
+        await press(box, 0)
+        assert box.pinned == "news"
+        await press(box, 0, 700)
+        assert box.pinned is None
+        box.pick("timer")
+        await asyncio.sleep_ms(100)
+        assert box.current == "timer"
+        await press(box, 2)
+        assert box.timer.minutes == 30 and box.brightness == "auto"
+        await press(box, 1)
+        assert box.timer.running
+        await press(box, 2)
+        assert box.brightness == 0
+        await asyncio.sleep_ms(300)
+        assert box.hw.level == box_module.BRIGHTNESS[0]
+        await press(box, 1)
+        assert not box.timer.running
+        assert 0 < box.timer.left() < 30 * 60_000
+        await press(box, 1, 700)
+        assert box.timer.left() == 30 * 60_000
+
+    await running(new_box(), check)
+
+
+async def test_timer_goes_off():
+    async def check(box):
+        box.command({"timer": 1})
+        box.timer._left = 200
+        box.timer.start()
+        await asyncio.sleep(2)
+        assert box.hw.beeps == 3 and not box.timer.running
+
+    await running(new_box(), check)
+
+
+async def test_rotation_and_message():
+    async def check(box):
+        box.command({"message": "hi"})
+        seen = []
+        for _ in range(120):
+            if not seen or seen[-1] != box.current:
+                seen.append(box.current)
+            await asyncio.sleep_ms(50)
+        assert "message" in seen and seen.count("clock") >= 2, seen
+        box.command({"say": "x" * 50, "beep": True})
+        await asyncio.sleep_ms(900)
+        assert box.hw.beeps == 3 and any(box.hw.rows[1:])
+
+    await running(new_box(), check)
+    assert new_box().message == "hi"  # survives a restart
+
+
+async def test_every_mode_draws():
+    async def check(box):
+        for mode in box.modes:
+            for full in (False, True):
+                box.news = [("BBC News", "Hello")] if full else []
+                box.weather = feeds.parse_weather(FORECAST, "Leith") if full else None
+                box.message = "Hello" if full else ""
+                box.pick(mode)
+                await asyncio.sleep_ms(300)
+                lit = [r >> 2 for r in box.hw.rows[1:]]
+                assert any(lit), (mode, full)
+                assert not any(r >> 24 for r in box.hw.rows), "drew off the edge"
+
+    await running(new_box(), check)
+
+
+def test_bad_commands():
+    box = new_box()
+    for bad in ([], {"nope": 1}, {"mode": "x"}, {"brightness": 9}, {"timer": 0}, {"timer": "5"},
+                {"say": "x", "times": "y"}):
+        try:
+            box.command(bad)
+        except ValueError:
+            continue
+        assert False, bad
+
+
+async def test_fetching():
+    async def site(reader, writer):
+        path = (await reader.readline()).split()[1].decode()
+        while (await reader.readline()).strip():
+            pass
+        if path == "/moved":
+            writer.write(b"HTTP/1.0 302 Found\r\nLocation: /rss\r\n\r\n")
+        elif path == "/rss":
+            writer.write(b"HTTP/1.0 200 OK\r\n\r\n" + RSS)
+        elif path.startswith("/geo"):
+            assert path.endswith("St%20Andrews"), path
+            writer.write(b"HTTP/1.0 200 OK\r\n\r\n" + json.dumps(
+                {"results": [{"name": "St Andrews", "latitude": 1, "longitude": 2}]}).encode())
+        elif path.startswith("/weather"):
+            writer.write(b"HTTP/1.0 200 OK\r\n\r\n" + json.dumps(FORECAST).encode())
+        else:
+            writer.write(b"HTTP/1.0 404 Not Found\r\n\r\n")
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(site, "127.0.0.1", 8123)
+    here = "http://127.0.0.1:8123/"
+    net.GEOCODE, net.FORECAST = here + "geo?name=", here + "weather?%s,%s"
+    box = new_box()
+    settings.LOCATION = "St Andrews"
+    settings.NEWS_FEEDS = (("Down", here + "gone"), ("BBC", here + "moved"))
+    await net.fetch_news(box)
+    assert box.news[0] == ("BBC", 'Tea & "cake"') and len(box.news) == 3
+    await net.fetch_weather(box)
+    assert box.weather["place"] == "St Andrews" and box.weather["temp"] == -5
+    assert box.weather["tomorrow"]["rain"] == 0 and box.utc_offset == 3600
+    server.close()
+    await server.wait_closed()
+
+
+async def ask(raw):
+    r, w = await asyncio.open_connection("127.0.0.1", 8124)
+    w.write(raw)
+    await w.drain()
+    reply = b""
+    while True:
+        chunk = await r.read(1024)
+        if not chunk:
+            break
+        reply += chunk
+    w.close()
+    head, _, body = reply.partition(b"\r\n\r\n")
+    return int(head.split()[1]), body
+
+
+async def test_web():
+    box = new_box()
+    server = await web.serve(box, 8124)
+    status, body = await ask(b"GET / HTTP/1.1\r\n\r\n")
+    assert status == 200 and body.startswith(b"<!DOCTYPE") and body.strip().endswith(b"</script>")
+
+    def post(body, kind="application/json"):
+        return ("POST /api HTTP/1.1\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n%s"
+                % (kind, len(body), body)).encode()
+
+    status, body = await ask(post('{"mode": "news"}'))
+    assert status == 200 and json.loads(body)["mode"] == "news" and box.pinned == "news"
+    for bad in (post('{"mode": "x"}'), post("{"), post("{}", "text/plain"), b"\r\n",
+                b"POST /api HTTP/1.1\r\nContent-Length: 99999\r\n\r\n"):
+        assert (await ask(bad))[0] == 400, bad
+    assert (await ask(b"GET /config.py HTTP/1.1\r\n\r\n"))[0] == 404
+    server.close()
+    await server.wait_closed()
+
+
+failed = 0
+for name, test in sorted(globals().items()):
+    if name.startswith("test_"):
+        try:
+            result = test()
+            if hasattr(result, "send"):
+                asyncio.run(result)
+            print("ok  ", name)
+        except Exception as e:
+            failed += 1
+            print("FAIL", name)
+            sys.print_exception(e)
+        asyncio.new_event_loop()
+sys.exit(1 if failed else 0)
