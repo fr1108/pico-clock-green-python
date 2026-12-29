@@ -7,7 +7,7 @@ from array import array
 import js
 
 from ledbox import box as box_module
-from ledbox import modes, settings
+from ledbox import eggs, modes, settings
 
 
 class LocalTime:
@@ -20,7 +20,7 @@ class LocalTime:
         return time.localtime(time.time() + int(js.utcOffset()))
 
 
-box_module.time = modes.time = LocalTime()
+box_module.time = modes.time = eggs.time = LocalTime()
 
 
 class Hardware:

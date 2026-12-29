@@ -48,11 +48,11 @@ dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}d
 <section><h2>Choose what it shows</h2><div class="row" id="modes"></div></section>
 <section><h2>Start a timer (minutes)</h2><div class="row" id="timers"></div></section>
 <section><h2><label for="room">Darken the room</label></h2>
-<input type="range" id="room" min="0" max="100" value="25"><small>On auto brightness the box dims itself as the room gets darker.</small></section>
+<input type="range" id="room" min="0" max="100" value="25"><small>On auto brightness, the box dims itself as the room gets darker.</small></section>
 <section><h2>Buttons on the box</h2><dl>
 <dt>Top</dt><dd>Next mode. Hold to go back to rotating.</dd>
 <dt>Middle</dt><dd>Skip a headline, or start and pause the timer. Hold to reset the timer.</dd>
-<dt>Bottom</dt><dd>Brightness, or timer length before it starts.</dd></dl></section>
+<dt>Bottom</dt><dd>Brightness, or timer length before it starts. Holding it does something else.</dd></dl></section>
 <section><h2>What's real here</h2><p>The headlines and the weather are a sample saved on <span id="when"></span>. On the box they refresh every 15 minutes. The room temperature is made up, and the case is only a sketch. The letters, layout and button behaviour come from the box's own code.</p></section>
 </main></div>
 <script type="module">

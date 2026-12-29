@@ -32,7 +32,7 @@ The box joins your Wi-Fi and scrolls its address. Open that on your phone
 | --- | --- | --- |
 | Top | Next mode | Back to rotating |
 | Middle | Skip a headline; start or pause the timer | Reset the timer |
-| Bottom | Brightness; timer length before it starts | |
+| Bottom | Brightness; timer length before it starts | A surprise |
 
 ## Send it things
 
@@ -52,6 +52,9 @@ curl http://ledbox.local/api -H 'Content-Type: application/json' -d '{"say": "Di
 
 There is no password: anyone on your Wi-Fi can use it. The box doesn't check the
 identity of the sites it reads, so treat what it shows as a convenience.
+
+There are also some easter eggs. Certain one-word messages do more than scroll, and some
+dates and times are special. Spoilers are in `ledbox/eggs.py`.
 
 ## Without Wi-Fi
 

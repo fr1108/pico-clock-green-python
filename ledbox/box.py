@@ -3,6 +3,7 @@ import asyncio
 import json
 import time
 
+from . import eggs
 from .display import Display
 from .font import render
 from .modes import MODES
@@ -87,6 +88,10 @@ class Box:
                     await asyncio.sleep_ms(100)
             finally:
                 self.hw.buzzer(False)
+        egg = eggs.find(text)
+        if egg:
+            await egg(self)
+            return
         columns = render(text)
         for _ in range(times):
             await self.display.scroll(columns)
@@ -184,6 +189,8 @@ class Box:
             self.pick(None) if held else self.next_mode()
         elif button == 1 and mode:
             mode.hold_middle(self) if held else mode.middle(self)
+        elif button == 2 and held:
+            self.alert(eggs.surprise())
         elif button == 2 and not (mode and mode.bottom(self)):
             levels = (AUTO, 0, 1, 2, 3)
             self.brightness = levels[(levels.index(self.brightness) + 1) % 5]
@@ -207,8 +214,14 @@ class Box:
 
     async def _housekeeping(self):
         smooth = self.hw.darkness()
+        last = None
         while True:
-            self.display.weekday(time.localtime()[6])
+            now = time.localtime()
+            self.display.weekday(now[6])
+            special = eggs.occasion(now)
+            if special and special != last and not self.timer.running:
+                self.alert(special)
+            last = special
             self.display.light("countdown", self.timer.running)
             self.display.light("auto", self.brightness == AUTO)
             smooth += (self.hw.darkness() - smooth) // 4

@@ -11,7 +11,7 @@ import os
 
 from fake import FakeHardware
 from ledbox import box as box_module
-from ledbox import feeds, font, net, settings, web
+from ledbox import eggs, feeds, font, net, settings, web
 
 box_module.STATE_FILE = "/tmp/ledbox-test-state.json"
 try:
@@ -153,6 +153,91 @@ async def test_alerts_queue():
         box.command({"say": "two"})
         await asyncio.sleep_ms(1500)
         assert shown == ["one", "two"], shown
+
+    await running(new_box(), check)
+
+
+async def test_every_egg_plays():
+    class Quick:  # skips the waiting
+        def __getattr__(self, name):
+            return getattr(asyncio, name)
+
+        async def sleep(self, _):
+            await asyncio.sleep(0)
+
+        sleep_ms = sleep
+
+    from ledbox import display
+
+    eggs.asyncio = display.asyncio = Quick()
+    try:
+        for word, egg in eggs.WORDS.items():
+            box = new_box()
+            drawn = []
+            draw = box.display.draw
+
+            def record(columns, start=0):
+                draw(columns, start)
+                drawn.append(any(r >> 2 for r in box.hw.rows[1:]))
+                assert not any(r >> 24 for r in box.hw.rows), word
+
+            box.display.draw = record
+            await egg(box)
+            assert sum(drawn) > 20, word
+            assert eggs.find(" " + word.upper()) is egg and word not in box.modes
+    finally:
+        eggs.asyncio = display.asyncio = asyncio
+    assert eggs.find("dinner") is None
+    assert all(eggs.find(eggs.surprise()) for _ in range(20))
+
+
+def test_occasions():
+    assert eggs.occasion((2026, 12, 31, 23, 59, 49, 3, 365)) is None
+    assert eggs.find(eggs.occasion((2026, 12, 31, 23, 59, 50, 3, 365))) is eggs.countdown
+    assert eggs.occasion((2027, 1, 1, 17, 0, 0, 4, 1)) == "party"
+    assert eggs.occasion((2027, 1, 2, 17, 0, 0, 5, 2)) is None
+
+
+async def test_countdown_reaches_new_year():
+    class Clock:
+        second = 57
+
+        def localtime(self):
+            self.second += 1
+            return (2026, 12, 31, 23, 59, self.second, 3, 365) if self.second < 60 else (2027, 1, 1, 0, 0, 0, 4, 1)
+
+    said = []
+
+    class Screen:
+        def centre(self, columns):
+            said.append(columns)
+
+        async def scroll(self, columns):
+            said.append(columns)
+
+        def draw(self, columns):
+            pass
+
+    class Fake:
+        display = Screen()
+
+    async def no_fireworks(box):
+        pass
+
+    real, eggs.time, show, eggs.fireworks = eggs.time, Clock(), eggs.fireworks, no_fireworks
+    try:
+        await eggs.countdown(Fake())
+    finally:
+        eggs.time, eggs.fireworks = real, show
+    assert said == [font.render("2"), font.render("1"), font.render("Happy New Year 2027!")]
+
+
+async def test_hold_bottom_for_a_surprise():
+    async def check(box):
+        shown = []
+        box.alert = lambda text, *_: shown.append(text)
+        await press(box, 2, 700)
+        assert len(shown) == 1 and eggs.find(shown[0]) and box.brightness == "auto"
 
     await running(new_box(), check)
 
