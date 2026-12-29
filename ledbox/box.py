@@ -27,6 +27,7 @@ class Box:
         self.current = None
         self._rotation = 0
         self._alerts = []
+        self._alerting = False
         self._task = None
         self._load()
 
@@ -64,10 +65,11 @@ class Box:
         self.restart()
 
     def alert(self, text, times=1, beep=False):
-        """Interrupt with `text`, then carry on."""
+        """Interrupt with `text`, then carry on. Alerts queue behind each other."""
         if len(self._alerts) < 10:
             self._alerts.append((text, times, beep))
-        self.restart()
+        if not self._alerting:
+            self.restart()
 
     def next_mode(self):
         names = [None] + [m.name for m in MODES]
@@ -91,7 +93,11 @@ class Box:
 
     async def _turn(self):
         if self._alerts:
-            await self._alert(*self._alerts.pop(0))
+            self._alerting = True
+            try:
+                await self._alert(*self._alerts.pop(0))
+            finally:
+                self._alerting = False
             return
         name = self.pinned
         if name is None:

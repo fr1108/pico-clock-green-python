@@ -138,6 +138,25 @@ async def test_rotation_and_message():
     assert new_box().message == "hi"  # survives a restart
 
 
+async def test_alerts_queue():
+    async def check(box):
+        shown = []
+        original = box._alert
+
+        async def record(text, times, beep):
+            await original(text, times, beep)
+            shown.append(text)
+
+        box._alert = record
+        box.command({"say": "one"})
+        await asyncio.sleep_ms(100)
+        box.command({"say": "two"})
+        await asyncio.sleep_ms(1500)
+        assert shown == ["one", "two"], shown
+
+    await running(new_box(), check)
+
+
 async def test_every_mode_draws():
     async def check(box):
         for mode in box.modes:
