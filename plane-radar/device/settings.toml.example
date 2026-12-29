@@ -1,0 +1,21 @@
+# Copy this to the Pico as settings.toml and fill it in. Never commit your copy.
+CIRCUITPY_WIFI_SSID = "your wifi name"
+CIRCUITPY_WIFI_PASSWORD = "your wifi password"
+
+# Where the radar is. Two decimal places is within about a kilometre, which is
+# plenty, and it is what gets sent to adsb.fi.
+RADAR_LATITUDE = "51.47"
+RADAR_LONGITUDE = "-0.45"
+
+# How far it looks, in nautical miles. The slide switch swaps between them.
+RADAR_RANGE_NM = 25
+RADAR_CLOSE_RANGE_NM = 8
+RADAR_SWEEP_SECONDS = 10
+
+# A plane this near and this low counts as overhead.
+OVERHEAD_NM = "3"
+OVERHEAD_FT = 15000
+
+# The LED box to announce planes on. Its IP address is the safest choice.
+# Leave empty if you don't want that.
+LEDBOX_HOST = ""
