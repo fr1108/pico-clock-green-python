@@ -1,4 +1,4 @@
-// The same engine for the browser simulator, which copies model.bin into `file`.
+// The same engine for the browser simulator, which copies the model into `file`.
 #include "engine.h"
 
 #define EXPORT(name) __attribute__((export_name(#name)))

@@ -9,6 +9,7 @@ import json
 import shutil
 import subprocess
 import sys
+from base64 import b64encode
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -26,7 +27,8 @@ for name in ("sim.py", "llm.py"):
 for name in ("index.html", "sample.json"):
     shutil.copy(here / name, out / name)
 native = top / "native" / "llm"
-shutil.copy(native / "model.bin", out / "model.bin")
+# As JSON, because some web hosts won't serve a .bin to everyone.
+(out / "model.json").write_text(json.dumps(b64encode((native / "model.bin").read_bytes()).decode()))
 # Zig is a C compiler that can target browsers: pip install ziglang
 subprocess.run([
     sys.executable, "-m", "ziglang", "cc", "-target", "wasm32-wasi", "-mexec-model=reactor", "-O3", "-s",

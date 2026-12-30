@@ -137,9 +137,9 @@ $('room').oninput();
 try{
   const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(u+' '+r.status);return r};
   const [{loadMicroPython},files,sample]=await Promise.all([import('./micropython.mjs'),get('firmware.json').then(r=>r.json()),get('sample.json').then(r=>r.json())]);
-  const [model,brain]=await Promise.all(['model.bin','llm.wasm'].map(u=>get(u).then(r=>r.arrayBuffer())));
+  const [model,brain]=await Promise.all([get('model.json').then(r=>r.json()),get('llm.wasm').then(r=>r.arrayBuffer())]);
   const llm=(await WebAssembly.instantiate(brain,{})).instance.exports,bytes=()=>new Uint8Array(llm.memory.buffer);
-  llm._initialize();bytes().set(new Uint8Array(model),llm.file());
+  llm._initialize();bytes().set(Uint8Array.from(atob(model),c=>c.charCodeAt(0)),llm.file());
   if(llm.load())throw Error('the story model is the wrong shape');
   let tokens=0,busy=0;
   globalThis.llmStart=(prompt,heat,seed)=>{const b=new TextEncoder().encode(prompt).slice(0,200);bytes().set(b,llm.prompt());llm.start(b.length,heat,seed)};
