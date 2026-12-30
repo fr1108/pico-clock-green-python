@@ -5,8 +5,8 @@ into a small scrolling display: news headlines, the weather, messages from your
 phone, a timer, and still a clock. Written in MicroPython for the **Pico 2 W**; a Pico W
 should work too, and boards without Wi-Fi can be fed over USB.
 
-> Not yet run on a real box. It has been tested in MicroPython on a computer and in
-> the simulator below.
+> Not yet run on a real box. It has been tested in MicroPython on a computer, in the
+> simulator below, and (the Pico 2 story firmware) in an emulator of the Pico 2.
 
 ## Set up
 
@@ -134,6 +134,7 @@ class Hello(Mode):
 ```
 micropython tests/test_box.py
 python3 tests/test_driver.py
+micropython tests/test_story.py   # needs a build with the story model; the file says how
 ```
 
 Weather by [Open-Meteo](https://open-meteo.com/) (free for non-commercial use). News from

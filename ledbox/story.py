@@ -65,6 +65,8 @@ class Story:
             self._writing = False
             self._columns.extend(bytes(WIDTH))
             return True
+        if not new:  # a story's first piece can be just the space before a word
+            return False
         try:
             new = str(new, "utf-8")
         except UnicodeError:  # part of a character
