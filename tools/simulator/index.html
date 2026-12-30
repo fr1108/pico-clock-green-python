@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>LED box mockup</title>
-<meta name="claude:search" content="An interactive mockup of a green LED matrix clock turned into a scrolling news, weather and message display. The person presses its three buttons, sends it text, sets a timer and dims the room. A black LED sign sits on a coral wall and shelf. Also a simulator or emulator of a Raspberry Pi Pico dot-matrix ticker.">
+<meta name="claude:search" content="An interactive mockup of a green LED matrix clock with a tiny language model inside, which writes endless children's stories that scroll across the display. The person chooses the opening words, warms or darkens the room, presses three buttons, sends messages and sets timers. A black LED sign sits on a coral wall and shelf. Also a simulator or emulator of a Raspberry Pi Pico dot-matrix ticker.">
 <meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@450;700&display=swap">
 <style>
@@ -31,16 +31,22 @@ input[type=range]{width:100%;height:44px;accent-color:#260d07}
 :focus-visible{outline:3px solid #1265d8;outline-offset:2px}
 small{font-size:14px}
 dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}dt{font-weight:700}dd{margin:0}
+#page{min-height:9em;margin:12px 0 4px;white-space:pre-line}
 #out{min-height:1.5em;font-weight:700}
 </style></head><body>
 <div id="wall">
 <header style="padding-top:0;padding-bottom:24px"><h1>LED box mockup</h1>
-<p>This runs the box's own code, with the LEDs drawn on screen. Press its buttons or send it a message.</p></header>
+<p>This runs the box's own code, with the LEDs drawn on screen. A tiny language model inside it is making up the story as it scrolls.</p></header>
 <div id="box"><div id="case">
 <canvas id="led" role="img" aria-label="The LED display"></canvas>
 <div id="keys"><button id="k0">Top</button><button id="k1">Middle</button><button id="k2">Bottom</button></div>
 </div></div><div id="shelf"></div></div>
 <div id="floor"><main>
+<section id="tale"><h2><label for="opening">Start a story</label></h2>
+<textarea id="opening" rows="1" maxlength="200">One day, a robot named Finlay</textarea>
+<div class="row"><button id="tell">Tell this story</button><button id="any">Make one up</button></div>
+<p id="page" aria-label="The story so far"></p>
+<small id="pace"></small></section>
 <section><h2><label for="text">Send a message</label></h2>
 <textarea id="text" rows="2" maxlength="500">Tea's ready!</textarea>
 <div class="row"><button id="say">Show now</button><button id="beep">Show with beep</button><button id="keep">Keep in rotation</button></div>
@@ -49,11 +55,13 @@ dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}d
 <section><h2>Start a timer (minutes)</h2><div class="row" id="timers"></div></section>
 <section><h2><label for="room">Darken the room</label></h2>
 <input type="range" id="room" min="0" max="100" value="25"><small>On auto brightness, the box dims itself as the room gets darker.</small></section>
+<section><h2><label for="heat">Warm the room: <span id="degrees"></span></label></h2>
+<input type="range" id="heat" min="10" max="32" value="21"><small>The warmer the room, the wilder the next story. In the dark, stories begin at night.</small></section>
 <section><h2>Buttons on the box</h2><dl>
 <dt>Top</dt><dd>Next mode. Hold to go back to rotating.</dd>
-<dt>Middle</dt><dd>Skip a headline, or start and pause the timer. Hold to reset the timer.</dd>
+<dt>Middle</dt><dd>New story, skip a headline, or start and pause the timer. Hold to reset the timer.</dd>
 <dt>Bottom</dt><dd>Brightness, or timer length before it starts. Holding it does something else.</dd></dl></section>
-<section><h2>What's real here</h2><p>The headlines and the weather are a sample saved on <span id="when"></span>. On the box they refresh every 15 minutes. The room temperature is made up, and the case is only a sketch. The letters, layout and button behaviour come from the box's own code.</p></section>
+<section><h2>What's real here</h2><p>The headlines and the weather are a sample saved on <span id="when"></span>. On the box they refresh every 15 minutes. The stories are written live in this page by the same 264,000-number model and code that the box runs, though your device is much faster than the box. Nothing is sent anywhere. The case is only a sketch. The letters, layout and button behaviour come from the box's own code.</p></section>
 </main></div>
 <script type="module">
 const $=id=>document.getElementById(id),cv=$('led'),g=cv.getContext('2d');
@@ -85,6 +93,7 @@ globalThis.utcOffset=()=>-60*new Date().getTimezoneOffset();
 const down=[false,false,false];
 globalThis.isPressed=b=>down[b];
 globalThis.darkness=()=>20000+$('room').value*450;
+globalThis.temperature=()=>+$('heat').value;
 globalThis.buzzer=on=>{
   if(on&&audio){tone=audio.createOscillator();const v=audio.createGain();v.gain.value=.05;tone.type='square';tone.frequency.value=2300;tone.connect(v).connect(audio.destination);tone.start()}
   else if(tone){tone.stop();tone=null}
@@ -119,12 +128,25 @@ function show(s){
 }
 $('say').onclick=()=>send({say:$('text').value},'Sent');
 $('beep').onclick=()=>send({say:$('text').value,beep:true},'Sent');
+$('tell').onclick=()=>send({story:$('opening').value});
+$('any').onclick=()=>send({story:''});
+$('heat').oninput=()=>$('degrees').textContent=$('heat').value+'°C';$('heat').oninput();
 $('keep').onclick=()=>send({message:$('text').value},'Saved. It will come round after the news.');
 $('room').oninput=()=>{const d=1-$('room').value/125;$('wall').style.background=`rgb(${240*d},${105*d},${75*d})`;$('wall').style.color=d<.62?'#ffe3d8':''};
 $('room').oninput();
 try{
   const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(u+' '+r.status);return r};
   const [{loadMicroPython},files,sample]=await Promise.all([import('./micropython.mjs'),get('firmware.json').then(r=>r.json()),get('sample.json').then(r=>r.json())]);
+  const [model,brain]=await Promise.all(['model.bin','llm.wasm'].map(u=>get(u).then(r=>r.arrayBuffer())));
+  const llm=(await WebAssembly.instantiate(brain,{})).instance.exports,bytes=()=>new Uint8Array(llm.memory.buffer);
+  llm._initialize();bytes().set(new Uint8Array(model),llm.file());
+  if(llm.load())throw Error('the story model is the wrong shape');
+  let tokens=0,busy=0;
+  globalThis.llmStart=(prompt,heat,seed)=>{const b=new TextEncoder().encode(prompt).slice(0,200);bytes().set(b,llm.prompt());llm.start(b.length,heat,seed)};
+  globalThis.llmStep=()=>{
+    const t=performance.now(),r=llm.step();busy+=performance.now()-t;
+    if(r!==1)return r;
+    tokens++;return new TextDecoder().decode(bytes().slice(llm.text(),llm.text()+llm.length()))};
   const mp=await loadMicroPython({url:new URL('micropython.wasm',document.baseURI).href,heapsize:2e6});
   mp.FS.mkdir('/ledbox');
   for(const [name,text] of Object.entries(files))mp.FS.writeFile('/'+name,text);
@@ -132,6 +154,9 @@ try{
   command=mp.globals.get('sim').command;
   $('when').textContent=sample.saved;
   send({news:sample.news,weather:sample.weather});
+  const story=mp.globals.get('sim').story;
+  send({story:''});
+  setInterval(()=>{const s=story();if($('page').textContent!==s)$('page').textContent=s;if(tokens)$('pace').textContent=`${tokens} word pieces written so far. Your device took ${Math.max(1,Math.round(busy))} ms to think of them.`},200);
   setInterval(()=>show(JSON.parse(command('{}'))),500);
 }catch(e){$('out').textContent="The mockup couldn't start: "+e.message;console.error(e)}
 </script></body></html>

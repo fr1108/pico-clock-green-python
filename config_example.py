@@ -13,5 +13,5 @@ NEWS_FEEDS = (
     # ("BBC Tech", "https://feeds.bbci.co.uk/news/technology/rss.xml"),
 )
 
-# What to rotate through: clock, weather, news, message, timer
-ROTATION = ("clock", "weather", "news", "message")
+# What to rotate through: clock, weather, news, message, story, timer
+ROTATION = ("clock", "weather", "news", "message", "story")

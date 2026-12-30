@@ -14,7 +14,7 @@ LIGHTS = {
 class Display:
     def __init__(self, hw, speed):
         self._rows = hw.rows
-        self._ms = max(5, 1000 // max(1, speed))
+        self.ms = max(5, 1000 // max(1, speed))
 
     def light(self, name, on):
         row, mask = LIGHTS[name]
@@ -46,4 +46,4 @@ class Display:
         """Run `columns` across the screen, from off the right to off the left."""
         for start in range(-WIDTH, len(columns) + 1):
             self.draw(columns, start)
-            await asyncio.sleep_ms(self._ms)
+            await asyncio.sleep_ms(self.ms)

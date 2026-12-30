@@ -26,12 +26,43 @@ should work too, and boards without Wi-Fi can be fed over USB.
 The box joins your Wi-Fi and scrolls its address. Open that on your phone
 (usually <http://ledbox.local>) to send messages, start timers and choose what it shows.
 
+## Stories
+
+The box can hold a small language model that makes up endless children's stories, a few
+letters at a time, as they scroll past. It runs on the Pico itself, with no Wi-Fi or cloud.
+The stories are simple and often nonsense.
+
+It is compiled code, so it needs its own firmware in place of steps 1 and 3 above. That
+firmware contains everything, including the box's code:
+
+```
+native/build.sh path/to/micropython RPI_PICO2      # or RPI_PICO2_W
+```
+
+Copy the resulting `out/ledbox-RPI_PICO2.uf2` onto the BOOTSEL drive. `config.py` is still
+copied with `mpremote`. An older `main.py` or `ledbox` folder left on the board can get in
+the way, so remove those first.
+
+- The warmer the room, the wilder the writing. In the dark, stories begin at night.
+- `{"story": "One day, a robot named Finlay"}` starts one with your words.
+- The Move light flickers with each new piece of a word.
+
+| | |
+| --- | --- |
+| Model | [stories260K](https://huggingface.co/karpathy/tinyllamas) by Andrej Karpathy (MIT), 264,128 weights, trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories) |
+| Size | 280 KB of flash at 8 bits a weight, and about 190 KB of RAM |
+| Work | 1.6 to 2.2 million instructions per word piece, averaged over two stories in an emulator |
+| Speed | **Not measured on a real Pico.** Estimated at 25 to 50 word pieces a second; scrolling needs 2 or 3 |
+
+`native/llm/engine.c` does the thinking, `ledbox/story.py` shows it, and
+`tools/llm/convert.py` makes the model file.
+
 ## Buttons
 
 | Button | Press | Hold |
 | --- | --- | --- |
 | Top | Next mode | Back to rotating |
-| Middle | Skip a headline; start or pause the timer | Reset the timer |
+| Middle | New story; skip a headline; start or pause the timer | Reset the timer |
 | Bottom | Brightness; timer length before it starts | A surprise |
 
 ## Send it things
@@ -46,8 +77,9 @@ curl http://ledbox.local/api -H 'Content-Type: application/json' -d '{"say": "Di
 | --- | --- |
 | `"say": "text"` | Interrupts and scrolls it. Add `"times": 3` or `"beep": true` |
 | `"message": "text"` | Keeps it in the rotation |
-| `"mode": "news"` | Stays on `clock`, `news`, `weather`, `message` or `timer`; `auto` rotates |
+| `"mode": "news"` | Stays on `clock`, `news`, `weather`, `message`, `story` or `timer`; `auto` rotates |
 | `"timer": 10` | Starts a timer, in minutes |
+| `"story": "words"` | Starts a story with those words, or `""` for any |
 | `"brightness": 2` | 0 to 3, or `auto` |
 
 There is no password: anyone on your Wi-Fi can use it. The box doesn't check the
@@ -71,6 +103,7 @@ python tools/companion.py
 Runs the same code in a browser:
 
 ```
+pip install ziglang
 python tools/simulator/build.py out
 python -m http.server -d out
 ```

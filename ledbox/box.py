@@ -137,7 +137,7 @@ class Box:
             raise ValueError("expected an object")
         for key in c:
             if key not in ("say", "times", "beep", "message", "mode", "brightness",
-                           "timer", "news", "weather", "time"):
+                           "timer", "news", "weather", "time", "story"):
                 raise ValueError("unknown command: %s" % key)
         if "mode" in c and c["mode"] != AUTO and c["mode"] not in self.modes:
             raise ValueError("unknown mode")
@@ -145,6 +145,8 @@ class Box:
             raise ValueError("brightness is 0 to 3, or auto")
         if "timer" in c and not (isinstance(c["timer"], int) and 1 <= c["timer"] <= 99):
             raise ValueError("timer is 1 to 99 minutes")
+        if "story" in c and not isinstance(c["story"], str):
+            raise ValueError("story is the opening words")
 
         if "news" in c:
             self.news = [(str(s), str(t)) for s, t in c["news"]][:50]
@@ -162,6 +164,9 @@ class Box:
             self.timer.set(c["timer"])
             self.timer.start()
             self.pick("timer")
+        if "story" in c:  # opening words, or "" for the box to choose
+            self.modes["story"].tell(c["story"][:200] or None)
+            self.pick("story")
         if "mode" in c:
             self.pick(None if c["mode"] == AUTO else c["mode"])
         if c.get("say"):

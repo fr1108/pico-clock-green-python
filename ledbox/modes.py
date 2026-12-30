@@ -9,6 +9,7 @@ import time
 
 from .feeds import describe
 from .font import render, render_number, render_time
+from .story import Story
 
 ICONS = {
     "sun": b"\x08\x2a\x1c\x7f\x1c\x2a\x08",
@@ -166,4 +167,4 @@ class Timer(Mode):
             await asyncio.sleep_ms(100)
 
 
-MODES = (Clock, News, Weather, Message, Timer)
+MODES = (Clock, News, Weather, Message, Timer, Story)

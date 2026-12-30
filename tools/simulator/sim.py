@@ -43,7 +43,7 @@ class Hardware:
         pass
 
     def temperature(self):
-        return 21.0
+        return js.temperature()
 
 
 async def draw(rows):
@@ -67,6 +67,10 @@ def command(text):
     except Exception as e:
         return json.dumps({"error": str(e)})
     return json.dumps(box.status())
+
+
+def story():
+    return box.modes["story"].text
 
 
 asyncio.create_task(box.run(draw(hw.rows)))
