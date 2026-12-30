@@ -52,7 +52,7 @@ the way, so remove those first.
 | Model | [stories260K](https://huggingface.co/karpathy/tinyllamas) by Andrej Karpathy (MIT), 264,128 weights, trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories) |
 | Size | 280 KB of flash at 8 bits a weight, and about 190 KB of RAM |
 | Work | 1.6 to 2.2 million instructions per word piece, averaged over two stories in an emulator |
-| Speed | **Not measured on a real Pico.** Estimated at 25 to 50 word pieces a second; scrolling needs 2 or 3 |
+| Speed | **Not measured on a real Pico.** Estimated at 25 to 50 word pieces a second; scrolling needs 1 or 2 |
 
 `native/llm/engine.c` does the thinking, `ledbox/story.py` shows it, and
 `tools/llm/convert.py` makes the model file.

@@ -13,7 +13,7 @@ CLOCK_SECONDS = 15
 HEADLINES_PER_TURN = 3
 STORY_SECONDS = 60  # per turn; it stops at the end of a sentence
 HOUR_24 = True
-SCROLL_SPEED = 30  # pixels a second
+SCROLL_SPEED = 18  # pixels a second
 
 try:
     from config import *

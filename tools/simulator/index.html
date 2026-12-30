@@ -51,6 +51,8 @@ dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}d
 <textarea id="text" rows="2" maxlength="500">Tea's ready!</textarea>
 <div class="row"><button id="say">Show now</button><button id="beep">Show with beep</button><button id="keep">Keep in rotation</button></div>
 <p id="out" role="status">Starting the box…</p></section>
+<section><h2><label for="speed">Scrolling speed: <span id="pixels"></span></label></h2>
+<input type="range" id="speed" min="6" max="40" value="18"><small>In pixels a second. The box itself is set to 18.</small></section>
 <section><h2>Choose what it shows</h2><div class="row" id="modes"></div></section>
 <section><h2>Start a timer (minutes)</h2><div class="row" id="timers"></div></section>
 <section><h2><label for="room">Darken the room</label></h2>
@@ -155,6 +157,8 @@ try{
   $('when').textContent=sample.saved;
   send({news:sample.news,weather:sample.weather});
   const story=mp.globals.get('sim').story;
+  const speed=mp.globals.get('sim').speed;
+  $('speed').oninput=()=>{$('pixels').textContent=$('speed').value;speed(+$('speed').value)};$('speed').oninput();
   send({story:''});
   setInterval(()=>{const s=story();if($('page').textContent!==s)$('page').textContent=s;if(tokens)$('pace').textContent=`${tokens} word pieces written so far. Your device took ${Math.max(1,Math.round(busy))} ms to think of them.`},200);
   setInterval(()=>show(JSON.parse(command('{}'))),500);

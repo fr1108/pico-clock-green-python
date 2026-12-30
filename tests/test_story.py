@@ -111,18 +111,27 @@ async def test_rotation_ends_on_a_sentence():
 
 
 async def test_dark_rooms_and_new_stories():
+    starts = []
+    real = story.mood
+
+    def mood(celsius):  # worked out once for each story
+        starts.append(celsius)
+        return real(celsius)
+
+    story.mood = mood
     box = new_box()
     box.hw.dark = 65000
     box.command({"mode": "story"})
     task = asyncio.create_task(box.run())
-    await asyncio.sleep_ms(500)
-    first = box.modes["story"].text
-    assert first.startswith(story.NIGHT), first
-    box._press(1, False)
-    await asyncio.sleep_ms(500)
-    second = box.modes["story"].text
-    assert second.startswith(story.NIGHT) and second[:len(first)] != first
-    task.cancel()
+    try:
+        await asyncio.sleep_ms(500)
+        assert len(starts) == 1 and box.modes["story"].text.startswith(story.NIGHT)
+        box._press(1, False)
+        await asyncio.sleep_ms(500)
+        assert len(starts) == 2 and box.modes["story"].text.startswith(story.NIGHT)
+    finally:
+        story.mood = real
+        task.cancel()
 
 
 def test_bad_commands():

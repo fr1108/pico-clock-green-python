@@ -69,6 +69,11 @@ def command(text):
     return json.dumps(box.status())
 
 
+def speed(pixels):
+    """Change the scrolling speed, in pixels a second."""
+    box.display.ms = 1000 // pixels
+
+
 def story():
     return box.modes["story"].text
 
