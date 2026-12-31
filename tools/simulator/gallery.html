@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Put Out the Light</title>
+<meta name="claude:search" content="A playable mockup of an interactive light artwork: a black LED clock on a white gallery plinth. Soft green glows drift across it and never tell the time. The visitor moves a drawn hand to the end of the box, and the lights come to it, then rush together as the time. They can also switch off the gallery light or shine a torch. Also an art installation simulator, a generative LED matrix piece and a Raspberry Pi Pico emulator.">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;700&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#17181a;color:#f3f1ec;color-scheme:dark;font:17px/1.5 "Hanken Grotesk",Arial,sans-serif;overflow-x:clip}
+#stage{position:relative;height:clamp(470px,74vh,700px);overflow:hidden;background:#dedad1;cursor:none;user-select:none;-webkit-user-select:none}
+#pool{position:absolute;inset:0;background:radial-gradient(ellipse 60% 75% at 50% 38%,#fffdf6,#fffdf600)}
+#floor{position:absolute;inset:auto 0 0;height:19%;background:linear-gradient(#a39c90,#8b8478)}
+#plinth{position:absolute;left:50%;bottom:7%;width:min(50%,470px);top:calc(var(--y) + 1px);transform:translateX(-50%);background:linear-gradient(90deg,#fff,#efece5 70%,#d2cdc2);box-shadow:20px 7px 0 -6px #6d675c80}
+#night{position:absolute;inset:0;background:#050607;opacity:0;transition:opacity .35s}
+.off #night{opacity:.93}
+#glow{position:absolute;left:50%;top:var(--y);width:min(150%,1400px);height:130%;transform:translate(-50%,-55%);background:radial-gradient(closest-side,#35f06a55,#35f06a14 45%,#35f06a00);opacity:0}
+#box{position:absolute;left:50%;top:var(--y);width:min(60%,640px);transform:translate(-50%,-100%)}
+canvas{display:block;width:100%}
+#hand{position:absolute;left:0;top:0;width:min(46%,330px);touch-action:none;cursor:none;transform-origin:0 0}
+.off #hand{filter:brightness(.16)}
+#beam{position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at var(--sx) var(--sy),#fffbe0 0,#fff3b5b0 9%,#fff3b500 34%);opacity:0;transition:opacity .15s}
+.torch #beam{opacity:.95}
+#label{position:absolute;left:max(16px,3vw);top:22px;width:min(250px,42%);background:#fff;color:#17181a;padding:13px 15px 14px;box-shadow:2px 3px 0 #0002}
+.off #label{background:#1d1f20;color:#8f918f;box-shadow:none}
+h1{font-size:clamp(18px,2.4vw,23px);line-height:1.1;margin:0 0 5px}
+#label p{margin:0;font-size:14px;line-height:1.35}
+#bar{background:#e8452c;color:#fff}
+#bar>div,main{max-width:1240px;margin:auto;padding:14px max(16px,3vw)}
+#bar>div{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center}
+button{font:inherit;font-weight:700;min-height:48px;padding:6px 20px;border:0;border-radius:4px;background:#17181a;color:#fff;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+button.on,button:active{background:#fff;color:#17181a}
+#say{margin:0;font-weight:700;flex:1 1 230px}
+:focus-visible{outline:3px solid #fff;outline-offset:3px}
+main{padding-block:34px 60px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:26px 44px}
+h2{font-size:21px;line-height:1.2;margin:0 0 6px}
+main p{margin:0;max-width:60ch;color:#cfcdc7}
+@media(max-width:600px){#stage{height:520px}#box{width:80%;left:43%}#plinth{width:60%;left:43%}#hand{width:52%}#label{width:210px}}
+</style></head><body>
+<div id="stage" style="--y:68%">
+<div id="pool"></div><div id="floor"></div><div id="plinth"></div>
+<div id="label"><h1>Put Out the Light, 2026</h1><p>Light-dependent resistor, 154 light-emitting diodes, your hand</p></div>
+<div id="night"></div><div id="glow"></div>
+<div id="box"><canvas id="led" role="img" aria-label="The LED display"></canvas></div>
+<div id="beam"></div>
+<svg id="hand" viewBox="0 0 330 420" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M330 420 175 262" stroke="#1f3fae" stroke-width="104"/><path d="M190 278 172 260" stroke="#16308c" stroke-width="112"/>
+<path d="M150 236 92 176" stroke="#8d5636" stroke-width="66"/>
+<path d="M92 176Q70 140 66 112" stroke="#a5683f" stroke-width="74"/>
+<path d="M88 104Q88 60 72 26" stroke="#8d5636" stroke-width="23"/><path d="M70 100Q68 52 52 16" stroke="#99603b" stroke-width="24"/>
+<path d="M51 104Q46 62 32 26" stroke="#a5683f" stroke-width="24"/><path d="M40 122Q28 88 18 56" stroke="#b27548" stroke-width="22"/>
+<path d="M96 184Q58 176 30 150" stroke="#b9794b" stroke-width="27"/></g></svg>
+</div>
+<div id="bar"><div><p id="say" role="status">Starting the box…</p>
+<button id="cover">Hold a hand over it</button><button id="lamp" aria-pressed="false">Put out the light</button><button id="torch">Hold up a torch</button></div></div>
+<main>
+<section><h2>Come close</h2><p>The light sensor looks out of the right-hand end of the box. Bring the hand near it and the lights lean over to meet you. Wave, and they stir.</p></section>
+<section><h2>Make it dark</h2><p>Cover the end and the lights rush into the time. The longer you hold them, the harder they fly when you let go.</p></section>
+<section><h2>Or wait for night</h2><p>With no light in the room at all, there is nothing left to put out, so it tells you the time until morning.</p></section>
+<section><h2>What’s real here</h2><p>The lights are drawn by the box’s own code, running in this page. The room, the hand and how much light a hand blocks are my guesses.</p></section>
+</main>
+<script type="module">
+const $=id=>document.getElementById(id),stage=$('stage'),cv=$('led'),g=cv.getContext('2d'),hand=$('hand');
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let rows=Array(24).fill(0),level=1,command,at=[0,0],to=[0,0],rest=[0,0],end=[0,0],reach=1,near=0,follow=false,held=false,torch=0,lit=1,size='';
+const days=['Mon.','Tue.','Wed.','Thu.','Fri.','Sat.','Sun.'];
+function layout(){
+  const s=stage.getBoundingClientRect(),w=Math.round(cv.clientWidth*devicePixelRatio);
+  if(!w)return;
+  if(size!==w+' '+s.width+' '+s.height){
+    size=w+' '+s.width+' '+s.height;cv.width=w;cv.height=Math.round(w/2.79);
+    const b=cv.getBoundingClientRect(),h=hand.clientWidth/330;
+    // The tip of the palm sits this far into the drawing
+    end=[b.right-s.left-14*h,b.top-s.top+b.height*.32-95*h];
+    rest=[Math.min(s.width-150*h,end[0]+b.width*.33),end[1]+b.height*1.05];
+    reach=b.width*.36;to=[...rest];at=[...rest];
+    stage.style.setProperty('--sx',b.right-s.left+'px');stage.style.setProperty('--sy',b.top-s.top+b.height*.32+'px');
+  }
+}
+function draw(){
+  const w=cv.width,h=cv.height,p=w*.0352,X=w*.175,Y=w*.074,r=w*.022;
+  g.globalCompositeOperation='source-over';g.globalAlpha=1;g.clearRect(0,0,w,h);
+  g.fillStyle='#34373a';g.beginPath();g.roundRect(0,0,w,h,r);g.fill();
+  const f=g.createLinearGradient(0,0,w*.5,h);f.addColorStop(0,lit?'#26282b':'#0b0c0d');f.addColorStop(.35,'#0c0d0e');f.addColorStop(1,'#070808');
+  g.fillStyle=f;g.beginPath();g.roundRect(w*.006,w*.006,w*.988,h-w*.012,r*.8);g.fill();
+  const room=.35+.65*Math.pow(level,.35);let sum=0;
+  g.font=`700 ${p*.62}px "Hanken Grotesk",sans-serif`;g.textAlign='center';g.textBaseline='middle';
+  days.forEach((d,i)=>{if(rows[0]>>>(3+3*i)&1){g.globalAlpha=room*.5;g.fillStyle='#4dfa62';g.fillText(d,X+(2+3*i)*p,w*.055)}});
+  for(let y=0;y<7;y++)for(let x=0;x<22;x++){
+    const v=(rows[y+1]>>>x+2&1)+2*(rows[y+9]>>>x+2&1)+4*(rows[y+17]>>>x+2&1),cx=X+x*p,cy=Y+y*p;
+    g.globalAlpha=1;g.fillStyle='#131615';g.fillRect(cx+p*.08,cy+p*.08,p*.84,p*.84);
+    if(v){sum+=v;const a=room*Math.pow(v/7,.6);
+      g.globalAlpha=a*.16;g.fillStyle='#3cff6a';g.fillRect(cx-p*.3,cy-p*.3,p*1.6,p*1.6);
+      g.globalAlpha=a;g.fillStyle='#37e35c';g.fillRect(cx+p*.08,cy+p*.08,p*.84,p*.84);
+      g.globalAlpha=a*a*.55;g.fillStyle='#c8ffc4';g.fillRect(cx+p*.24,cy+p*.24,p*.52,p*.52)}
+  }
+  $('glow').style.opacity=lit?0:Math.min(1,sum/330)*.9;
+}
+function frame(){
+  layout();
+  const goal=held?end:follow?to:rest,k=still?1:held?.16:.3;
+  at=at.map((v,i)=>v+(goal[i]-v)*k);
+  // It can't go through the box
+  const x=Math.max(at[0],end[0]);
+  hand.style.transform=`translate(${x}px,${at[1]}px)`;
+  const d=Math.hypot(x-end[0],(at[1]-end[1])*1.1)/reach;
+  near=Math.max(0,Math.min(1,1.12-d));
+  draw();requestAnimationFrame(frame);
+}
+stage.addEventListener('pointermove',e=>{
+  if(e.pointerType!=='mouse'&&!hand.hasPointerCapture(e.pointerId))return;
+  const s=stage.getBoundingClientRect(),h=hand.clientWidth/330;follow=true;to=[e.clientX-s.left-50*h,e.clientY-s.top-110*h]});
+stage.addEventListener('pointerleave',()=>follow=false);
+hand.onpointerdown=e=>hand.setPointerCapture(e.pointerId);
+hand.onpointerup=hand.onpointercancel=e=>{if(e.pointerType!=='mouse')follow=false};
+function hold(b,set){
+  const go=v=>{set(v);b.classList.toggle('on',v)};
+  b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);go(true)};
+  b.onpointerup=b.onpointercancel=b.onblur=()=>go(false);
+  b.onkeydown=e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat)go(true)};
+  b.onkeyup=()=>go(false);b.oncontextmenu=e=>e.preventDefault();
+}
+hold($('cover'),v=>held=v);hold($('torch'),v=>{torch=v?1:0;stage.classList.toggle('torch',v)});
+$('lamp').onclick=()=>{lit=1-lit;stage.classList.toggle('off',!lit);$('lamp').textContent=lit?'Put out the light':'Put the light back on';$('lamp').ariaPressed=!lit};
+globalThis.drawRows=(...r)=>rows=r;
+globalThis.setLevel=l=>level=l;
+globalThis.utcOffset=()=>-60*new Date().getTimezoneOffset();
+globalThis.isPressed=()=>false;globalThis.temperature=()=>21;globalThis.buzzer=()=>{};
+// How dark it is, in doublings of the sensor's resistance: see ledbox/dark.py
+globalThis.darkness=()=>{const s=(torch?-5.5:lit?-3:4)+(torch?0:3*near*near),r=2**(s+Math.random()*.08);return Math.round(65535*r/(1+r))};
+requestAnimationFrame(frame);
+try{
+  const [{loadMicroPython},files]=await Promise.all([import('./micropython.mjs'),fetch('firmware.json').then(r=>{if(!r.ok)throw Error('firmware '+r.status);return r.json()})]);
+  const mp=await loadMicroPython({url:new URL('micropython.wasm',document.baseURI).href,heapsize:2e6});
+  mp.FS.mkdir('/ledbox');
+  for(const [name,text] of Object.entries(files))mp.FS.writeFile('/'+name,text);
+  mp.runPython('import sys\nsys.path.insert(0,"/")\nimport sim');
+  command=mp.globals.get('sim').command;
+  const s=JSON.parse(command('{"mode":"dark"}'));if(s.error)throw Error(s.error);
+  setInterval(()=>{const t=torch?'Too bright. They scatter.':!lit?'In the dark, it tells you.':near>.72?'Keep holding…':near>.15?'They’ve noticed you.':'It won’t tell you the time. Bring your hand to the right-hand end.';
+    if($('say').textContent!==t)$('say').textContent=t},150);
+}catch(e){$('say').textContent='The mockup couldn’t start: '+e.message;console.error(e)}
+</script></body></html>
