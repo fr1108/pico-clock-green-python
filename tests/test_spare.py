@@ -62,7 +62,7 @@ p.Chip.notes, p.Chip.beacon = 0, both
 
 class Asks(p.Server):
     def __init__(self):
-        self.asks, self.wait = [b"GET /readings HTTP/1.1\r\n", b"GET /stream HTTP/1.1\r\n"], 1500
+        self.asks, self.wait = [b"GET /readings HTTP/1.1\r\n\r\n", b"GET /stream HTTP/1.1\r\n\r\n"], 1500
 
     def accept(self):
         self.wait -= 1
@@ -81,6 +81,7 @@ def write(self, data):
 
 p.Client.write = write
 p.Client.setsockopt = lambda self, *a: None
+p.socket.TCP_NODELAY = 64
 with open("devices.csv", "w") as f:
     f.write("Speaker,02:00:00:00:00:09,10.0.0.9\n")
 

@@ -45,7 +45,8 @@ QUIET = 1.7  # the spread in a quiet room, until it has learnt better
 SPEAKER_QUIET, SPEAKER_NEED = 2.3, 12
 BLOCK_ACK, SPEED = 0x94, 48  # what a speaker answers each ping with, always at 24 Mbit/s
 ASK = 100  # ms between pings
-SEND = 10  # ms between parts of the stream
+SEND = 20  # ms between parts of the stream
+WATCHERS = 3
 MIDDLE, SOFT = 1.3, 0.15  # how many times the quiet spread is an even chance, and how sharply that changes
 ON, OFF = 0.9, 0.4  # a crossing starts above one chance and is over below the other
 KEEP = 64  # readings
@@ -158,7 +159,7 @@ def _listen(probe, *devices):
 
 
 class Page:
-    """Answers where-am-i.html, and keeps a stream of readings going to it."""
+    """Answers where-am-i.html, and keeps a stream of readings going to it, on up to WATCHERS screens at once."""
 
     def __init__(self, lines):
         import socket
@@ -169,7 +170,8 @@ class Page:
         server.bind(("0.0.0.0", 80))
         server.listen(2)
         server.settimeout(0)
-        self.watching = None
+        self.watching = []
+        self.asking = []  # [socket, what it has asked so far, since when]
         self.parts, self.sent = [], time.ticks_ms()
 
     def send(self):
@@ -180,24 +182,50 @@ class Page:
         self.sent = now
         data = "".join(self.parts).encode()
         self.parts.clear()
-        if self.watching:
+        for client in self.watching[:]:
             try:
-                if self.watching.write(data) == len(data):
-                    return
+                if client.write(data) == len(data):
+                    continue
             except OSError:
                 pass
-            self.watching.close()
-            self.watching = None
+            self.watching.remove(client)
+            client.close()
 
     def answer(self, lines, crossings):
-        """Answer if it's asking. Returns where it says someone is, if it does."""
+        """Answer whoever has finished asking. Returns where the page says someone is, if it does.
+
+        It never waits: over Wi-Fi the rest of a request can take a good part of a second. It reads all of it,
+        because closing with any left unread would reset the connection, and lose the answer.
+        """
+        now = time.ticks_ms()
         try:
             client = self.server.accept()[0]
+            client.settimeout(0)
+            self.asking.append([client, b"", now])
         except OSError:
-            return  # nobody's asking
+            pass  # nobody new
+        for one in self.asking[:]:
+            client, asked, since = one
+            try:
+                got = client.recv(500)
+                one[1] = asked = asked + got
+                if got and b"\r\n\r\n" not in asked and len(asked) < 4000:
+                    continue
+            except OSError:
+                if time.ticks_diff(now, since) < 5000:
+                    continue
+                asked = b""  # it never asked
+            self.asking.remove(one)
+            spot = self._reply(client, asked, lines, crossings)
+            if spot:
+                return spot
+
+    def _reply(self, client, asked, lines, crossings):
+        import socket
+
         try:
-            client.settimeout(0.1)
-            asked = client.recv(400).split(b" ")[1]
+            client.settimeout(0.25)
+            asked = asked.split(b" ")[1]
             spot, text = None, ""
             if asked.startswith(b"/here?x="):
                 spot = [float(v) for v in asked[8:].split(b"&y=")]
@@ -208,12 +236,13 @@ class Page:
                 return
             client.write(b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n\r\n")
             if asked == b"/stream":
-                client.setsockopt(6, 1, 1)  # send each part at once, rather than saving up
+                client.setsockopt(6, socket.TCP_NODELAY, 1)  # MicroPython's number for it isn't the usual 1
                 client.write(self.names.encode())
                 client.settimeout(0)
-                if self.watching:
-                    self.watching.close()
-                self.watching, client = client, None
+                if len(self.watching) == WATCHERS:
+                    self.watching.pop(0).close()
+                self.watching.append(client)
+                client = None
             else:
                 client.write(text.encode())
             return spot
@@ -224,8 +253,8 @@ class Page:
                 client.close()
 
     def close(self):
-        if self.watching:
-            self.watching.close()
+        for client in self.watching + [one[0] for one in self.asking]:
+            client.close()
         self.server.close()
 
 

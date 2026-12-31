@@ -49,6 +49,8 @@ p.W.scan, p.W.isconnected = p.scan, lambda self: True
 p.Chip.silent = False
 t.Box.load_clock = lambda self: None
 os.chdir(t.FOLDER)
+if "devices.csv" in os.listdir():  # left by a test that was stopped
+    os.remove("devices.csv")
 
 # The clock and the page do the same sums: these came from core.js, given the same beacons
 random.seed(5)
@@ -69,7 +71,7 @@ p.shown.clear()
 
 class Asks(p.Server):
     def __init__(self):
-        self.asks = [b"GET /readings HTTP/1.1\r\n", b"GET /config.py HTTP/1.1\r\n", b"GET /stream HTTP/1.1\r\n", b"GET /here?x=1.25&y=3.4 HTTP/1.1\r\n", b"GET /here?x=no HTTP/1.1\r\n"]
+        self.asks = [b"GET /readings HTTP/1.1\r\n", b"GET /config.py HTTP/1.1\r\n", b"GET /stream HTTP/1.1\r\n", b"GET /stream HTTP/1.1\r\n", b"GET /here?x=1.25&y=3.4 HTTP/1.1\r\n", b"GET /here?x=no HTTP/1.1\r\n"]
         self.wait = 3000
 
     def accept(self):
@@ -88,7 +90,25 @@ def write(self, data):
 
 
 p.Client.write = write
-p.Client.setsockopt = lambda self, *a: None
+p.Client.setsockopt = lambda self, *a: options.append(a)
+
+
+def recv(self, n):
+    """A browser's request, which comes in pieces."""
+    asked = getattr(self, "rest", None)
+    if random.random() < 0.8:
+        raise OSError(11)  # not here yet
+    if asked is None:
+        asked = self.ask + b"User-Agent: " + b"x" * 900 + b"\r\n\r\n"
+    self.rest = asked[n:]
+    if not self.rest:
+        drained.append(1)
+    return asked[:n]
+
+
+p.Client.recv = recv
+p.socket.TCP_NODELAY = 64
+options, drained = [], []
 
 
 def go(work, name):
@@ -149,7 +169,11 @@ with open("devices.csv", "w") as f:
     f.write("Speaker,02:00:00:00:00:09,10.0.0.9\n")
 log = go(lambda: live.run(minutes=1), "live.log")
 print(log)
-stream = next(got for ask, got in p.served if b"/stream" in ask).split(b"\r\n\r\n")[1].decode().split("\n")
+streams = [got for ask, got in p.served if b"/stream" in ask]
+assert len(streams) == 2 and min(map(len, streams)) > 60000  # a phone and a laptop at once
+assert options[-1] == (6, 64, 1) and len(drained) >= len(p.served)
+stream = streams[0].split(b"\r\n\r\n")[1].decode().split("\n")
+assert stream.pop(0) == "#main,spk"
 kinds = [sum(line[:1] == k for line in stream) for k in "mbs"]
 print("streamed", kinds)
 assert kinds[0] > 4000 and kinds[1] > 400 and kinds[2] > 400 and all(-67 <= int(line.split(",")[1]) <= -47 for line in stream if line)

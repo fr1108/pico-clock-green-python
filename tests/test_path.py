@@ -70,6 +70,7 @@ class Chip(t.Chip):
 
 
 W = network.WLAN
+network.hostname = lambda name: None
 W.scan = lambda self: [(b"next door", b"123456", 5, -30, 0, 0), (settings.WIFI_NAME.encode(), b"\0\1\2\3\4\5", 1, -89, 0, 0),
                        (settings.WIFI_NAME.encode(), MAC, 5, -50, 0, 0)]
 W.ioctl = lambda self, cmd, buf: setattr(t.chip, "listening", buf[0] == 1)

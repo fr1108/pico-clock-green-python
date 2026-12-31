@@ -94,6 +94,7 @@ def join():
     dog = machine.WDT(timeout=8000)  # radio_probe carries this on. A freeze counts as a start.
     with open("path.box") as f:
         mac = bytes(int(p, 16) for p in f.read().strip().split(":"))
+    network.hostname(settings.HOSTNAME)  # so that ledbox.local still finds it
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
     for _ in range(5):
