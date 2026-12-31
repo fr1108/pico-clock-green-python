@@ -245,7 +245,7 @@ class Ghost(Mode):
                     if t >= self.HOLD_MS:
                         break
                     light = ghost.glow(time.ticks_diff(now, start))
-                    ghost.weave(spare, light, thing(t), box.power)
+                    ghost.weave(spare, light, thing(t), box.power, box.ghost_hz)
                     box.hw.stream(spare)
                     spare, now_on = now_on, spare
                     took = time.ticks_diff(time.ticks_ms(), now)

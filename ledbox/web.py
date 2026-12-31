@@ -15,7 +15,7 @@ PAGE = """<!DOCTYPE html>
 body{font:17px system-ui;max-width:26em;margin:auto;padding:1em;background:#101410;color:#e4ece4}
 h1{font-size:1.4em;color:#6f6}h2{font-size:1em;margin:1.6em 0 .5em}
 textarea,input,button{font:inherit;border-radius:8px;border:1px solid #475047;background:#1b211b;color:inherit;padding:.6em}
-textarea{width:100%;box-sizing:border-box}button{margin:.2em .2em .2em 0;min-height:44px}
+#tune{width:100%;padding:0}textarea{width:100%;box-sizing:border-box}button{margin:.2em .2em .2em 0;min-height:44px}
 button.on{background:#6f6;color:#000}#out{min-height:1.5em}
 </style>
 <h1>LED box</h1>
@@ -26,6 +26,12 @@ button.on{background:#6f6;color:#000}#out{min-height:1.5em}
 <h2>Pictures</h2><div id="pictures"></div>
 <h2>Hide words for a camera</h2>
 <input id="ghost" maxlength="60" aria-label="Words to hide"> <button id="hide">Hide them</button>
+<h2>Ghost flicker: <span id="hz"></span> Hz</h2>
+<input id="tune" type="range" min="100" max="250" step="0.05" aria-label="Flicker rate"><br>
+<button data-by="-1">-1</button><button data-by="-.1">-0.1</button><button data-by="-.05">-0.05</button>
+<button data-by=".05">+0.05</button><button data-by=".1">+0.1</button><button data-by="1">+1</button>
+<div id="rates"></div>
+<p>Start at 120 (125 if your phone films at 25 or 50). Nudge it until the shape stands still, or drifts slowly.</p>
 <h2>Timer (minutes)</h2><div id="timers"></div>
 <h2>Brightness</h2><div id="levels"></div>
 <h2>Updates</h2><p id="version"></p><button id="update">Check now</button>
@@ -50,6 +56,8 @@ function row(id,items,key,now){
 function draw(s){
   row('modes',s.modes,'mode',s.mode);
   row('pictures',s.pictures,'art',s.picture);
+  row('rates',[100,120,120.5,125,150,240],'ghost_hz',s.ghost_hz);
+  $('hz').textContent=s.ghost_hz.toFixed(2);$('tune').value=s.ghost_hz;
   row('timers',[1,3,5,10,15,25,45,60],'timer');
   $('version').textContent=s.update;
   row('levels',['auto',0,1,2,3],'brightness',s.brightness);
@@ -58,6 +66,10 @@ $('say').onclick=()=>api({say:$('text').value});
 $('beep').onclick=()=>api({say:$('text').value,beep:true});
 $('keep').onclick=()=>api({message:$('text').value});
 $('hide').onclick=()=>api({ghost:$('ghost').value});
+const tune=v=>api({ghost_hz:Math.min(250,Math.max(100,Math.round(v*20)/20))});
+$('tune').oninput=()=>$('hz').textContent=(+$('tune').value).toFixed(2);
+$('tune').onchange=()=>tune(+$('tune').value);
+document.querySelectorAll('[data-by]').forEach(b=>b.onclick=()=>tune(+$('tune').value+ +b.dataset.by));
 $('update').onclick=()=>api({update:true}).then(()=>setTimeout(api,15000));
 api().then(s=>{if(s){$('text').value=s.message;$('ghost').value=s.ghost}});
 </script>

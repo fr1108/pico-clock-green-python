@@ -3,7 +3,7 @@ import asyncio
 import json
 import time
 
-from . import eggs, scenes
+from . import eggs, ghost, scenes
 from .display import WIDTH, Display
 from .font import render
 from .modes import MODES
@@ -49,11 +49,15 @@ class Box:
             pass
         self.message = state.get("message", "")
         self.secret = state.get("secret", "")  # words to hide in the ghost mode
+        self.ghost_hz = state.get("ghost_hz", ghost.USUAL)  # the flicker that hides them
         self.utc_offset = state.get("utc_offset")
 
     def _save(self):
         with open(STATE_FILE, "w") as f:
-            json.dump({"message": self.message, "secret": self.secret, "utc_offset": self.utc_offset}, f)
+            json.dump({
+                "message": self.message, "secret": self.secret, "ghost_hz": self.ghost_hz,
+                "utc_offset": self.utc_offset,
+            }, f)
 
     def set_utc_offset(self, seconds):
         if seconds != self.utc_offset:
@@ -173,7 +177,7 @@ class Box:
         for key in c:
             if key not in ("say", "times", "beep", "message", "mode", "brightness",
                            "timer", "news", "weather", "time", "story", "brain", "art",
-                           "ghost", "update"):
+                           "ghost", "ghost_hz", "update"):
                 raise ValueError("unknown command: %s" % key)
         if "mode" in c and c["mode"] != AUTO and c["mode"] not in self.modes:
             raise ValueError("unknown mode")
@@ -189,6 +193,9 @@ class Box:
             raise ValueError("no such picture")
         if "ghost" in c and not isinstance(c["ghost"], str):
             raise ValueError("ghost is the words to hide")
+        hz = c.get("ghost_hz", ghost.USUAL)
+        if isinstance(hz, bool) or not isinstance(hz, (int, float)) or not ghost.SLOWEST <= hz <= ghost.FASTEST:
+            raise ValueError("ghost_hz is %d to %d" % (ghost.SLOWEST, ghost.FASTEST))
 
         if c.get("update"):  # look for a new version now
             self.update_asked = True
@@ -218,6 +225,11 @@ class Box:
         if "art" in c:  # stay on one picture, or "" to go round them all
             self.modes["art"].choose(c["art"])
             self.pick("art")
+        if "ghost_hz" in c:  # takes effect without starting the mode again
+            self.ghost_hz = hz
+            self._save()
+            if self.pinned != "ghost":
+                self.pick("ghost")
         if "ghost" in c:  # words to hide, or "" for the box's own
             self.secret = c["ghost"].strip()[:60]
             self._save()
@@ -236,6 +248,7 @@ class Box:
             "showing": self.current,
             "message": self.message,
             "ghost": self.secret,
+            "ghost_hz": self.ghost_hz,
             "brightness": self.brightness,
             "brain": self.modes["story"].looking,
             "picture": self.modes["art"].current if self.current == "art" else None,
