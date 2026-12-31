@@ -49,6 +49,7 @@ launcher.FOLDER = ROOT + "/updates"
 launcher.STATE = ROOT + "/updates.json"
 launcher.FIRMWARE = "one"
 launcher.TREE = "built-in"
+real_secure = update._secure
 update._secure = lambda: "context"
 
 
@@ -293,6 +294,13 @@ def test_crash_on_trial_goes_back():
     assert sys.path[0] == launcher.FOLDER + "/a"
     sys.path[:] = path
     assert launcher.load()["bad"] == "v1" and launcher.choose() == (None, False)
+
+
+def test_secure_every_time_and_frees_the_certificates():
+    for _ in range(3):
+        assert real_secure()
+        assert "ledbox.certs" not in sys.modules
+        assert not hasattr(sys.modules["ledbox"], "certs")
 
 
 def test_certificates_load():
