@@ -151,6 +151,8 @@ GitHub within 15 minutes, the box goes back to the version before and waits for 
   the firmware is ahead of it. **Check now** installs what is there straight away.
 - Changes to the story model, `launcher.py`, `main.py` or MicroPython still need new firmware
   over USB.
+- Code from an update has to be loaded into memory, unlike the built-in code. To save room, the
+  box uses the built-in copy of any file an update didn't change.
 - `UPDATE_REPO` and `UPDATE_BRANCH` in `config.py` choose where updates come from. Set
   `UPDATE_REPO = ""` to turn them off. Anyone who can change that branch can run code on
   the box.

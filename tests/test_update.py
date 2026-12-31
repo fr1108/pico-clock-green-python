@@ -48,6 +48,7 @@ box_module.STATE_FILE = ROOT + "/state.json"
 launcher.FOLDER = ROOT + "/updates"
 launcher.STATE = ROOT + "/updates.json"
 launcher.FIRMWARE = "one"
+real_get = net.get
 launcher.TREE = "built-in"
 real_secure = update._secure
 update._secure = lambda number: ("context", number == 1)
@@ -80,6 +81,8 @@ class GitHub:
             on_chunk(b"c" * 40)
             return
         if url.endswith("/trees/built-in"):
+            if not self.built_in:
+                raise net.NotFound("api.github.com")
             on_chunk(json.dumps({"tree": [{"path": n, "sha": sha(d)} for n, d in self.built_in.items()]}).encode())
             return
         if self.trouble:
@@ -460,6 +463,32 @@ def test_order_on_the_real_code():
                 assert other in seen, (name, other)
             seen.append(name)
         assert not [n for n in same if n not in seen]
+
+
+async def test_firmware_that_github_has_never_seen():
+    hub = setup()
+    await installed(hub, "v1")
+    assert listed("a") == []
+
+
+async def test_room_is_set_aside_between_connections():
+    import ledbox
+
+    during = []
+
+    async def fake_get(*args):
+        during.append(ledbox.spare)
+        raise OSError(12)
+
+    real, net._get = net._get, fake_get
+    try:
+        await real_get("https://x/", None)
+        assert False
+    except OSError:
+        pass
+    finally:
+        net._get = real
+    assert during == [None] and len(ledbox.spare) == ledbox.SPARE
 
 
 async def test_running_out_of_memory():

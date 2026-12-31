@@ -4,7 +4,28 @@ Built-in code runs from flash, but code from an update has to be loaded into mem
 is about 100 KB for the lot. So an update uses the built-in copy of each file it didn't
 change. update.py works out which those are and lists them, in an order that has every file
 after the ones it imports.
+
+Loading code also scatters small, long-lived objects through memory. That can leave 160 KB
+free with no piece over 11 KB, when a secure connection needs one of 17 KB and one of 4 KB. So
+room for those is set aside first, and net.py uses it. Collecting garbage often keeps the
+rest of memory from being scattered too.
 """
+import gc
+
+SPARE = 22_000
+
+
+def set_aside():
+    global spare
+    gc.collect()
+    try:
+        spare = bytearray(SPARE)
+    except MemoryError:
+        spare = None  # try again after the next connection
+
+
+set_aside()
+gc.threshold(32_000)
 
 
 def _share():

@@ -272,8 +272,11 @@ class Updater:
         if not launcher.TREE:
             return
         try:
-            built_in = await net.get_json(BUILT_IN % (self.box.settings.UPDATE_REPO, launcher.TREE), context)
-            built_in = {f["path"]: f["sha"] for f in built_in["tree"]}
+            try:
+                built_in = await net.get_json(BUILT_IN % (self.box.settings.UPDATE_REPO, launcher.TREE), context)
+                built_in = {f["path"]: f["sha"] for f in built_in["tree"]}
+            except net.NotFound:  # never pushed, so nothing can be shared and there's no use asking again
+                built_in = {}
             # certs is only loaded for a moment at a time.
             same = [f["path"][:-3] for f in files if built_in.get(f["path"]) == f["sha"]
                     and f["path"] not in ("__init__.py", "certs.py")]
