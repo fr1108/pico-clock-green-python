@@ -89,7 +89,7 @@ class Updater:
             await self._check(asked)
             wait = CHECK_MS
         except Exception as e:
-            self._say("Couldn't check for updates: " + (str(e) or repr(e)))
+            self._say("Couldn't check for updates: " + (str(e).strip() or repr(e)))
             wait = TRIAL_RETRY_MS if self.trial else RETRY_MS
         self.due = time.ticks_add(time.ticks_ms(), wait)
 

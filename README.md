@@ -19,7 +19,7 @@ should work too, and boards without Wi-Fi can be fed over USB.
 
    ```
    pip install mpremote
-   mpremote cp -r ledbox main.py config.py :
+   mpremote cp -r ledbox main.py launcher.py config.py :
    mpremote reset
    ```
 
@@ -40,7 +40,7 @@ native/build.sh path/to/micropython RPI_PICO2      # or RPI_PICO2_W
 ```
 
 Copy the resulting `out/ledbox-RPI_PICO2.uf2` onto the BOOTSEL drive. `config.py` is still
-copied with `mpremote`. An older `main.py` or `ledbox` folder left on the board can get in
+copied with `mpremote`. An older `main.py`, `launcher.py` or `ledbox` folder left on the board can get in
 the way, so remove those first.
 
 - The warmer the room, the wilder the writing. In the dark, stories begin at night.
@@ -99,6 +99,26 @@ identity of the sites it reads, so treat what it shows as a convenience.
 There are also some easter eggs. Certain one-word messages do more than scroll, and some
 dates and times are special. Spoilers are in `ledbox/eggs.py`.
 
+## Updates over Wi-Fi
+
+Once an hour the box looks at the `ledbox` folder on this repository's `main` branch. When it
+changes, the box downloads it, checks every file, and restarts into it. So merging to `main`
+is all it takes to update the box. The control page shows how that's going and has a
+**Check now** button.
+
+A new version is on trial at first. If it crashes, has trouble with the display, or can't reach
+GitHub within 15 minutes, the box goes back to the version before and waits for the next one.
+
+- After new firmware goes on over USB, the box waits for the next change on `main`, in case
+  the firmware is ahead of it. **Check now** installs what is there straight away.
+- Changes to the story model, `launcher.py`, `main.py` or MicroPython still need new firmware
+  over USB.
+- `UPDATE_REPO` and `UPDATE_BRANCH` in `config.py` choose where updates come from. Set
+  `UPDATE_REPO = ""` to turn them off. Anyone who can change that branch can run code on
+  the box.
+- If you copied the files with `mpremote` instead of using the firmware, run
+  `mpremote rm updates.json` after copying newer ones, or the box keeps using its last update.
+
 ## Without Wi-Fi
 
 Leave the box plugged into a computer and run the companion, which sends news, weather
@@ -137,6 +157,7 @@ class Hello(Mode):
 | `ledbox/display.py`, `font.py` | Drawing, with 8 brightness levels a dot, and text |
 | `ledbox/modes.py` | What it can show |
 | `ledbox/box.py` | Rotation, buttons, commands |
+| `launcher.py`, `ledbox/update.py` | Choosing which version to run, and fetching new ones |
 | `ledbox/net.py`, `feeds.py`, `web.py`, `usb.py` | Fetching data and taking commands |
 | `ledbox/settings.py` | Every setting; override them in `config.py` |
 
@@ -144,6 +165,7 @@ class Hello(Mode):
 
 ```
 micropython tests/test_box.py
+micropython tests/test_update.py
 python3 tests/test_driver.py
 micropython tests/test_story.py   # needs a build with the story model; the file says how
 ```
