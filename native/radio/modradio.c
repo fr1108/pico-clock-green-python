@@ -4,6 +4,14 @@
 //     radio.read(address, size)          -> a register on the chip's internal bus
 //     radio.phy(d11, register)           -> a register of the radio's signal processor (PHY)
 //     radio.table(d11, id, first, out)   fills `out`, 4 bytes an entry, from a PHY table
+//     radio.capture(d11, first, end, settings)
+//                                        -> records the raw signal into the memory for outgoing
+//                                        packets: (where its marker was before, where it
+//                                        got to, microseconds taken).
+//                                        `settings` is PHY registers and values, 16 bits each
+//     radio.keeps(d11, register, value)  -> what a recording register holds after writing to it
+//     radio.stored(d11, first, out)      fills `out` from the memory for outgoing packets
+//     radio.mark(d11, first, end, word)  fills that memory with one word
 //     radio.state(d11)                   -> (is the chip told to stay awake, what its
 //                                        microcode is doing; 4 is asleep)
 //
@@ -12,6 +20,10 @@
 // everything back afterwards, and return None or False if the firmware used it in the
 // middle. They keep the radio awake meanwhile, and raise OSError if the chip has stopped
 // answering, after which it needs a restart.
+//
+// Recording follows the way Broadcom's open driver does it on an older relative of this chip.
+// Only the registers it uses can be written, only the end of the packet memory is used, and
+// everything but that memory is put back afterwards.
 //
 // This PHY is Broadcom's "LCN20". Its table registers were worked out from the way the
 // chip's own code and its close relatives' use them.
@@ -221,11 +233,193 @@ static mp_obj_t radio_table(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(radio_table_obj, 4, 4, radio_table);
 
+#define CORE_CONTROL 0x4F0
+#define RECORD_CLOCK (1 << 6)
+#define PHY_CONTROL 0x492
+#define RECORD_ON 0x30
+#define RECORD_FROM 0x552
+#define RECORD_TO 0x554
+#define RECORD_AT 0x556
+#define PACKETS_AT 0x130
+#define PACKETS_DATA 0x134 // moves on by itself
+#define PACKETS_LOW 0x7000 // leave alone what's below, where the ready-made packets are
+#define PACKETS_END 0xB000
+#define MAX_SETTINGS 16
+#define MAX_RECORD_US 3000
+
+static uint16_t read16(uint32_t addr) {
+    uint32_t word = 0;
+    cyw43_ll_read_backplane_mem(&cyw43_state.cyw43_ll, addr, 2, (uint8_t *)&word);
+    return word;
+}
+
+static bool for_recording(uint16_t reg) {
+    return reg == 0x555 || (reg >= 0x580 && reg <= 0x586) || (reg >= 0x5A0 && reg <= 0x5A6)
+        || reg == 0x5CF || reg == 0x6DA;
+}
+
+static void check_packets(mp_int_t first, mp_int_t end) {
+    if (first < PACKETS_LOW || end > PACKETS_END || first >= end || (first | end) & 3) {
+        mp_raise_ValueError(NULL);
+    }
+}
+
+static mp_obj_t radio_capture(size_t n_args, const mp_obj_t *args) {
+    uint32_t d11 = mp_obj_get_int_truncated(args[0]);
+    mp_int_t first = mp_obj_get_int(args[1]), end = mp_obj_get_int(args[2]);
+    mp_buffer_info_t in;
+    mp_get_buffer_raise(args[3], &in, MP_BUFFER_READ);
+    const uint8_t *pair = in.buf;
+    size_t n = in.len / 4;
+    uint16_t reg[MAX_SETTINGS], value[MAX_SETTINGS], old[MAX_SETTINGS];
+    check_packets(first, end);
+    if (n > MAX_SETTINGS) {
+        mp_raise_ValueError(NULL);
+    }
+    for (size_t i = 0; i < n; i++, pair += 4) {
+        reg[i] = pair[0] | pair[1] << 8;
+        value[i] = pair[2] | pair[3] << 8;
+        if (!for_recording(reg[i])) {
+            mp_raise_ValueError(NULL);
+        }
+    }
+    enter();
+    bool ok = false, awake = wake(d11);
+    uint16_t before = 0, at = 0;
+    uint32_t took = 0;
+    if (awake) {
+        theirs = read32(d11 + PHY_ADDR);
+        ok = true;
+        for (size_t i = 0; ok && i < n; i++) {
+            ok = phy_read(d11, reg[i], &old[i]);
+        }
+        if (ok) {
+            uint16_t control = read16(d11 + CORE_CONTROL), phy = read16(d11 + PHY_CONTROL);
+            uint16_t from = read16(d11 + RECORD_FROM), to = read16(d11 + RECORD_TO);
+            // The last word isn't used, to stay inside. If the marker is still there from last
+            // time, stop one earlier, or this would look finished before it began.
+            uint16_t stop = end - 4;
+            before = read16(d11 + RECORD_AT);
+            if (before == stop) {
+                stop -= 4;
+            }
+            write16(d11 + CORE_CONTROL, control | RECORD_CLOCK);
+            write16(d11 + RECORD_FROM, first);
+            write16(d11 + RECORD_TO, stop);
+            mp_hal_delay_us_fast(20);
+            write16(d11 + PHY_CONTROL, phy | RECORD_ON);
+            for (size_t i = 0; i < n; i++) {
+                phy_write(d11, reg[i], value[i]);
+            }
+            uint32_t start = mp_hal_ticks_us();
+            do {
+                at = read16(d11 + RECORD_AT);
+                took = mp_hal_ticks_us() - start;
+            } while (at != stop && took < MAX_RECORD_US);
+            for (size_t i = n; i-- > 0;) {
+                phy_write(d11, reg[i], old[i]);
+            }
+            write16(d11 + PHY_CONTROL, phy);
+            write16(d11 + RECORD_FROM, from);
+            write16(d11 + RECORD_TO, to);
+            // Other bits of this one may have been changed since by the microcode
+            uint16_t now = read16(d11 + CORE_CONTROL);
+            write16(d11 + CORE_CONTROL, (now & ~RECORD_CLOCK) | (control & RECORD_CLOCK));
+        }
+        write16(d11 + PHY_ADDR, theirs);
+    }
+    finish(d11, awake);
+    if (!ok) {
+        return mp_const_none;
+    }
+    mp_obj_t all[] = {MP_OBJ_NEW_SMALL_INT(before), MP_OBJ_NEW_SMALL_INT(at), MP_OBJ_NEW_SMALL_INT(took)};
+    return mp_obj_new_tuple(3, all);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(radio_capture_obj, 4, 4, radio_capture);
+
+static mp_obj_t radio_keeps(mp_obj_t d11_in, mp_obj_t reg_in, mp_obj_t value_in) {
+    uint32_t d11 = mp_obj_get_int_truncated(d11_in);
+    uint16_t reg = mp_obj_get_int(reg_in), old = 0, kept = 0;
+    uint16_t value = mp_obj_get_int(value_in);
+    if (!for_recording(reg)) {
+        mp_raise_ValueError(NULL);
+    }
+    enter();
+    bool ok = false, awake = wake(d11);
+    if (awake) {
+        theirs = read32(d11 + PHY_ADDR);
+        if (phy_read(d11, reg, &old)) {
+            phy_write(d11, reg, value);
+            ok = phy_read(d11, reg, &kept);
+            phy_write(d11, reg, old);
+        }
+        write16(d11 + PHY_ADDR, theirs);
+    }
+    finish(d11, awake);
+    return ok ? MP_OBJ_NEW_SMALL_INT(kept) : mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(radio_keeps_obj, radio_keeps);
+
+static mp_obj_t radio_stored(mp_obj_t d11_in, mp_obj_t first_in, mp_obj_t out_in) {
+    uint32_t d11 = mp_obj_get_int_truncated(d11_in);
+    mp_int_t first = mp_obj_get_int(first_in);
+    mp_buffer_info_t out;
+    mp_get_buffer_raise(out_in, &out, MP_BUFFER_WRITE);
+    if (out.len > 512) { // so as not to hold Wi-Fi up for long
+        mp_raise_ValueError(NULL);
+    }
+    check_packets(first, first + out.len);
+    enter();
+    bool awake = wake(d11);
+    if (awake) {
+        uint32_t before = read32(d11 + PACKETS_AT);
+        write32(d11 + PACKETS_AT, first);
+        uint8_t *to = out.buf;
+        for (size_t i = 0; i < out.len; i += 4) {
+            uint32_t word = read32(d11 + PACKETS_DATA);
+            for (int j = 0; j < 4; j++, word >>= 8) {
+                *to++ = word;
+            }
+        }
+        write32(d11 + PACKETS_AT, before);
+    }
+    finish(d11, awake);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(radio_stored_obj, radio_stored);
+
+static mp_obj_t radio_mark(size_t n_args, const mp_obj_t *args) {
+    uint32_t d11 = mp_obj_get_int_truncated(args[0]);
+    mp_int_t first = mp_obj_get_int(args[1]), end = mp_obj_get_int(args[2]);
+    uint32_t word = mp_obj_get_int_truncated(args[3]);
+    check_packets(first, end);
+    if (end - first > 512) {
+        mp_raise_ValueError(NULL);
+    }
+    enter();
+    bool awake = wake(d11);
+    if (awake) {
+        uint32_t before = read32(d11 + PACKETS_AT);
+        write32(d11 + PACKETS_AT, first);
+        for (; first < end; first += 4) {
+            write32(d11 + PACKETS_DATA, word);
+        }
+        write32(d11 + PACKETS_AT, before);
+    }
+    finish(d11, awake);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(radio_mark_obj, 4, 4, radio_mark);
+
 static const mp_rom_map_elem_t globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_radio) },
     { MP_ROM_QSTR(MP_QSTR_read), MP_ROM_PTR(&radio_read_obj) },
     { MP_ROM_QSTR(MP_QSTR_phy), MP_ROM_PTR(&radio_phy_obj) },
     { MP_ROM_QSTR(MP_QSTR_table), MP_ROM_PTR(&radio_table_obj) },
+    { MP_ROM_QSTR(MP_QSTR_capture), MP_ROM_PTR(&radio_capture_obj) },
+    { MP_ROM_QSTR(MP_QSTR_keeps), MP_ROM_PTR(&radio_keeps_obj) },
+    { MP_ROM_QSTR(MP_QSTR_stored), MP_ROM_PTR(&radio_stored_obj) },
+    { MP_ROM_QSTR(MP_QSTR_mark), MP_ROM_PTR(&radio_mark_obj) },
     { MP_ROM_QSTR(MP_QSTR_state), MP_ROM_PTR(&radio_state_obj) },
 };
 static MP_DEFINE_CONST_DICT(globals, globals_table);
