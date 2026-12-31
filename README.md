@@ -101,7 +101,7 @@ dates and times are special. Spoilers are in `ledbox/eggs.py`.
 
 ## Updates over Wi-Fi
 
-Once an hour the box looks at the `ledbox` folder on this repository's `main` branch. When it
+Every 5 minutes or less the box looks at the `ledbox` folder on this repository's `main` branch. When it
 changes, the box downloads it, checks every file, and restarts into it. So merging to `main`
 is all it takes to update the box. The control page shows how that's going and has a
 **Check now** button.

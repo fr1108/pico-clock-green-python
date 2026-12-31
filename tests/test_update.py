@@ -165,6 +165,27 @@ async def test_old_code_on_github_is_not_installed():
     assert await poll(up, asked=True)  # unless someone asks
 
 
+async def test_checks_every_five_minutes_or_sooner_on_the_clock():
+    setup()
+    _, box, up = boot()
+    assert not await poll(up)
+    checks = []
+
+    async def check(asked):
+        checks.append(1)
+
+    up._check = check
+    for mode, left, expected in (("news", 1000, 0), ("news", 0, 1), ("clock", 1000, 1),
+                                 ("clock", update.EARLY_MS + 5000, 0)):
+        del checks[:]
+        box.current = mode
+        up.due = time.ticks_add(time.ticks_ms(), left)
+        await up.poll()
+        assert len(checks) == expected, (mode, left)
+        if expected:
+            assert 0 <= update.CHECK_MS - time.ticks_diff(up.due, time.ticks_ms()) < 1000
+
+
 async def test_never_connecting_goes_back():
     hub = setup()
     await installed(hub, "v1")
