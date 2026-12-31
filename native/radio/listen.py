@@ -26,9 +26,9 @@ SECONDS = 120
 
 
 def routers(wlan, name, gateway):
-    """The boxes that make up the home network, strongest first."""
+    """The boxes that make up the home network, such as a router and an extender, strongest first."""
     found = sorted((-seen[3], bytes(seen[1]), seen[2]) for seen in wlan.scan() if seen[0] == name.encode())
-    return [("Router on channel %d" % channel, mac, "" if i else gateway) for i, (_, mac, channel) in enumerate(found[:3])]
+    return [("Router %02x%02x on channel %d" % (mac[4], mac[5], channel), mac, "" if i else gateway) for i, (_, mac, channel) in enumerate(found[:3])]
 
 
 def read_devices(path="devices.csv"):
@@ -98,6 +98,7 @@ class Listener:
 
 def phase(probe, listener, devices, name, out, ask=None):
     signals = [[] for _ in devices]
+    data = [0] * len(devices)  # the box we're joined to sends us the answers to our pings
     gaps, last = [0] * len(devices), [None] * len(devices)
     missed = 0
     heard = listener.counts()[1]
@@ -116,6 +117,7 @@ def phase(probe, listener, devices, name, out, ask=None):
             if who >= len(devices):
                 raise Stop("a note makes no sense: device %d" % who)
             signals[who].append(signal)
+            data[who] += kind & 0x0C == 8
             if last[who] is not None:
                 gaps[who] = max(gaps[who], at - last[who] & 0xFFFFFFFF)
             last[who] = at
@@ -123,11 +125,11 @@ def phase(probe, listener, devices, name, out, ask=None):
         time.sleep_ms(20)
     heard = listener.counts()[1] - heard & 0xFFFFFFFF
     probe.log("%s: %d packets of any kind, %d missed" % (name, heard, missed))
-    for (label, _, _), got, gap in zip(devices, signals, gaps):
+    for (label, _, _), got, gap, carried in zip(devices, signals, gaps, data):
         if got:
             mean, spread = radio_probe.spread(got)
-            probe.log("  %s: %d packets, %.1f a second, longest gap %.1f s, %.1f dBm, spread %.1f" % (
-                label, len(got), len(got) / SECONDS, gap / 1e6, mean, spread))
+            probe.log("  %s: %d packets (%d data), %.1f a second, longest gap %.1f s, %.1f dBm, spread %.1f" % (
+                label, len(got), carried, len(got) / SECONDS, gap / 1e6, mean, spread))
         else:
             probe.log("  %s: not heard" % label)
     return sum(len(got) >= SECONDS for got in signals)

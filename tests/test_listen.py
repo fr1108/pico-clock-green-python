@@ -91,7 +91,7 @@ assert set(pings) == {"192.168.1.1", "192.168.1.9"}
 assert os.stat("listen.csv")[6] > 1000
 os.remove("devices.csv")
 log = run()
-assert "listening for: Router on channel 6\n" in log and "RESULT: 1 of 1" in log, log
+assert "listening for: Router 0405 on channel 6\n" in log and "RESULT: 1 of 1" in log, log
 Chip.has_code = False
 assert "has no listening code" in run()
 print("ok")
