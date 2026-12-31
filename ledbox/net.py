@@ -18,7 +18,11 @@ def quote(s):
     )
 
 
-class NotFound(OSError):
+class BadStatus(OSError):
+    """The site answered, but not with what was asked for."""
+
+
+class NotFound(BadStatus):
     pass
 
 
@@ -41,13 +45,15 @@ async def _get(url, on_chunk, context, headers):
             )
             await writer.drain()
             status = int((await reader.readline()).split()[1])
-            location = None
+            location = left = None
             while True:
                 line = await reader.readline()
                 if line in (b"\r\n", b"\n", b""):
                     break
                 if line.lower().startswith(b"location:"):
                     location = line[9:].decode().strip()
+                elif line.lower().startswith(b"content-length:"):
+                    left = int(line[15:])
             if status in (301, 302, 303, 307, 308) and location:
                 url = location if "://" in location else "%s://%s%s" % (scheme, host, location)
                 if context and not url.startswith("https://"):
@@ -55,12 +61,19 @@ async def _get(url, on_chunk, context, headers):
                 continue
             if status == 404:
                 raise NotFound(host)
-            if status != 200:
-                raise OSError("HTTP %d from %s" % (status, host))
-            while True:
+            if status != (206 if "Range:" in headers else 200):
+                raise BadStatus("HTTP %d from %s" % (status, host))
+            while left != 0:
                 chunk = await reader.read(1024)
-                if not chunk or on_chunk(chunk):
+                if not chunk:
+                    if left:  # seen now and then on the Pico 2 W, with nothing wrong at the far end
+                        raise OSError("%s stopped %d bytes early" % (host, left))
                     return
+                if left is not None:
+                    left -= len(chunk)
+                if on_chunk(chunk):
+                    return
+            return
         finally:
             writer.close()
             await writer.wait_closed()
