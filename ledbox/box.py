@@ -25,6 +25,7 @@ class Box:
         self.weather = None
         self.pinned = None  # a mode name, or None to rotate
         self.brightness = AUTO
+        self.power = 1.0  # the brightness in use, 0 to 1
         self.current = None
         self._rotation = 0
         self._alerts = []
@@ -46,11 +47,12 @@ class Box:
         except (OSError, ValueError):
             pass
         self.message = state.get("message", "")
+        self.secret = state.get("secret", "")  # words to hide in the ghost mode
         self.utc_offset = state.get("utc_offset")
 
     def _save(self):
         with open(STATE_FILE, "w") as f:
-            json.dump({"message": self.message, "utc_offset": self.utc_offset}, f)
+            json.dump({"message": self.message, "secret": self.secret, "utc_offset": self.utc_offset}, f)
 
     def set_utc_offset(self, seconds):
         if seconds != self.utc_offset:
@@ -156,7 +158,7 @@ class Box:
         for key in c:
             if key not in ("say", "times", "beep", "message", "mode", "brightness",
                            "timer", "news", "weather", "time", "story", "brain", "art",
-                           "update"):
+                           "ghost", "update"):
                 raise ValueError("unknown command: %s" % key)
         if "mode" in c and c["mode"] != AUTO and c["mode"] not in self.modes:
             raise ValueError("unknown mode")
@@ -170,6 +172,8 @@ class Box:
             raise ValueError("brain is true or false")
         if "art" in c and c["art"] not in scenes.NAMES + [""]:
             raise ValueError("no such picture")
+        if "ghost" in c and not isinstance(c["ghost"], str):
+            raise ValueError("ghost is the words to hide")
 
         if c.get("update"):  # look for a new version now
             self.update_asked = True
@@ -199,6 +203,10 @@ class Box:
         if "art" in c:  # stay on one picture, or "" to go round them all
             self.modes["art"].choose(c["art"])
             self.pick("art")
+        if "ghost" in c:  # words to hide, or "" for the box's own
+            self.secret = c["ghost"].strip()[:60]
+            self._save()
+            self.pick("ghost")
         if "mode" in c:
             self.pick(None if c["mode"] == AUTO else c["mode"])
         if c.get("say"):
@@ -212,6 +220,7 @@ class Box:
             "mode": self.pinned or AUTO,
             "showing": self.current,
             "message": self.message,
+            "ghost": self.secret,
             "brightness": self.brightness,
             "brain": self.modes["story"].looking,
             "picture": self.modes["art"].current if self.current == "art" else None,
@@ -274,7 +283,8 @@ class Box:
                 level = 0 if smooth > 60000 else 1 if smooth > 58000 else 2 if smooth > 40000 else 3
             else:
                 level = self.brightness
-            self.hw.brightness(BRIGHTNESS[level])
+            self.power = BRIGHTNESS[level]
+            self.hw.brightness(self.power)
             if self.timer.finished():
                 self.alert("Time's up!", 2, True)
             await asyncio.sleep_ms(250)

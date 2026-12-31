@@ -6,8 +6,9 @@ if that mode has been picked. A mode with nothing to show should just return Fal
 """
 import asyncio
 import time
+from array import array
 
-from . import scenes
+from . import ghost, scenes
 from .dark import STEP_MS, Flock, Shade
 from .display import FULL, WIDTH, blank
 from .feeds import describe
@@ -214,6 +215,46 @@ class Dark(Mode):
             self._shade = None
 
 
+class Ghost(Mode):
+    """A calm glow with pictures and words hidden in it, for a phone's camera to find.
+
+    Middle goes on to the next hidden thing.
+    """
+
+    name = "ghost"
+    FRAME_MS = 60
+    HOLD_MS = 6000  # for each thing; on video it comes and goes about 3 times
+
+    def __init__(self):
+        self._skip = False
+
+    def middle(self, box):
+        self._skip = True
+
+    async def show(self, box):
+        spare, now_on = array("I", [0] * ghost.LENGTH), array("I", [0] * ghost.LENGTH)
+        things = ghost.programme(box.secret or box.settings.GHOST_WORDS, lambda: clock_face(box, True))
+        start = time.ticks_ms()
+        try:
+            for thing in things:
+                self._skip = False
+                began = time.ticks_ms()
+                while not self._skip:
+                    now = time.ticks_ms()
+                    t = time.ticks_diff(now, began)
+                    if t >= self.HOLD_MS:
+                        break
+                    light = ghost.glow(time.ticks_diff(now, start))
+                    ghost.weave(spare, light, thing(t), box.power)
+                    box.hw.stream(spare)
+                    spare, now_on = now_on, spare
+                    took = time.ticks_diff(time.ticks_ms(), now)
+                    await asyncio.sleep_ms(max(20, self.FRAME_MS - took))
+        finally:
+            box.display.draw(b"")  # not whatever was up before the ghosts came
+            box.hw.steady()
+
+
 class News(Mode):
     name = "news"
     empty = "No news yet"
@@ -326,4 +367,4 @@ class Timer(Mode):
             await asyncio.sleep_ms(100)
 
 
-MODES = (Clock, Art, News, Weather, Message, Timer, Story, Dark)
+MODES = (Clock, Art, News, Weather, Message, Timer, Story, Dark, Ghost)

@@ -11,6 +11,15 @@ class FakeHardware:
         self.down = [False] * 3
         self.beeps = 0
         self.clock = None
+        self.streams = []  # what was streamed since steady(), oldest first
+        self.streaming = False
+
+    def stream(self, words):
+        self.streaming = True
+        self.streams.append(tuple(words))
+
+    def steady(self):
+        self.streaming = False
 
     def brightness(self, level):
         self.level = level

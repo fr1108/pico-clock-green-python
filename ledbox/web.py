@@ -14,7 +14,7 @@ PAGE = """<!DOCTYPE html>
 <style>
 body{font:17px system-ui;max-width:26em;margin:auto;padding:1em;background:#101410;color:#e4ece4}
 h1{font-size:1.4em;color:#6f6}h2{font-size:1em;margin:1.6em 0 .5em}
-textarea,button{font:inherit;border-radius:8px;border:1px solid #475047;background:#1b211b;color:inherit;padding:.6em}
+textarea,input,button{font:inherit;border-radius:8px;border:1px solid #475047;background:#1b211b;color:inherit;padding:.6em}
 textarea{width:100%;box-sizing:border-box}button{margin:.2em .2em .2em 0;min-height:44px}
 button.on{background:#6f6;color:#000}#out{min-height:1.5em}
 </style>
@@ -24,6 +24,8 @@ button.on{background:#6f6;color:#000}#out{min-height:1.5em}
 <button id="say">Show now</button><button id="beep">Show with beep</button><button id="keep">Keep in rotation</button>
 <h2>Show</h2><div id="modes"></div>
 <h2>Pictures</h2><div id="pictures"></div>
+<h2>Hide words for a camera</h2>
+<input id="ghost" maxlength="60" aria-label="Words to hide"> <button id="hide">Hide them</button>
 <h2>Timer (minutes)</h2><div id="timers"></div>
 <h2>Brightness</h2><div id="levels"></div>
 <h2>Updates</h2><p id="version"></p><button id="update">Check now</button>
@@ -55,8 +57,9 @@ function draw(s){
 $('say').onclick=()=>api({say:$('text').value});
 $('beep').onclick=()=>api({say:$('text').value,beep:true});
 $('keep').onclick=()=>api({message:$('text').value});
+$('hide').onclick=()=>api({ghost:$('ghost').value});
 $('update').onclick=()=>api({update:true}).then(()=>setTimeout(api,15000));
-api().then(s=>{if(s)$('text').value=s.message});
+api().then(s=>{if(s){$('text').value=s.message;$('ghost').value=s.ghost}});
 </script>
 """
 

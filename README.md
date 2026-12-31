@@ -63,6 +63,28 @@ for six seconds, if you'd rather press something.
 If a hand does too much or too little in your room, change `HAND`, `COVER` and `UNCOVER` in
 `ledbox/dark.py`. `"darkness"` in `http://ledbox.local/api` is what the sensor says now, from 0 to 65535.
 
+## The ghost layer
+
+Eyes see a calm glow. A phone's camera sees ghosts, words and the time hidden inside it. Choose
+`ghost` with the top button or the control page, which is also where you give it words to hide.
+Short ones are easiest to read. It isn't in the rotation until you add `"ghost"` to `ROTATION`.
+
+The display swaps between two pictures 120 times a second. One lights only the hidden shape, and
+the other only what's around it, so together they are a plain glow. To catch them apart:
+
+- **Film in slow motion** (240 a second), then pause the clip. This should work on most phones.
+  Played back without pausing, the clip may flicker quickly.
+- **Or use ordinary video** with a shutter of 1/200 or faster. The shapes drift in and out every
+  two seconds. Many phones only let you set the shutter in a "Pro" mode or another camera app.
+- **Stand back a little.** Up close, the words break into stripes, because a phone reads its
+  picture from top to bottom.
+
+You may catch a glimpse without a camera if your eyes dart across it. If you are sensitive to
+flickering light, leave this mode and its clips alone.
+
+**Not tried on a real box or phone yet.** The driver was timed on an emulated Pico, and the phone
+is a model: see `ghost.html` in the simulator.
+
 ## Stories
 
 The box can hold a small language model that makes up endless children's stories, a few
@@ -109,7 +131,7 @@ which neuron.
 | Button | Press | Hold |
 | --- | --- | --- |
 | Top | Next mode | Back to rotating |
-| Middle | Next picture; put out the light; watch the story being thought up; skip a headline; start or pause the timer | New story; reset the timer |
+| Middle | Next picture; put out the light; next hidden thing; watch the story being thought up; skip a headline; start or pause the timer | New story; reset the timer |
 | Bottom | Brightness; timer length before it starts | A surprise |
 
 ## Send it things
@@ -124,9 +146,10 @@ curl http://ledbox.local/api -H 'Content-Type: application/json' -d '{"say": "Di
 | --- | --- |
 | `"say": "text"` | Interrupts and scrolls it. Add `"times": 3` or `"beep": true` |
 | `"message": "text"` | Keeps it in the rotation |
-| `"mode": "news"` | Stays on `clock`, `art`, `dark`, `news`, `weather`, `message`, `story` or `timer`; `auto` rotates |
+| `"mode": "news"` | Stays on `clock`, `art`, `dark`, `ghost`, `news`, `weather`, `message`, `story` or `timer`; `auto` rotates |
 | `"timer": 10` | Starts a timer, in minutes |
 | `"art": "sea"` | Stays on a picture; `""` plays them all |
+| `"ghost": "boo"` | Hides words for a camera to find; `""` goes back to its own |
 | `"brain": true` | Watches the storyteller think; `false` goes back to the story |
 | `"story": "words"` | Starts a story with those words, or `""` for any |
 | `"brightness": 2` | 0 to 3, or `auto` |
@@ -177,7 +200,8 @@ python tools/simulator/build.py out
 python -m http.server -d out
 ```
 
-`gallery.html` there is Put Out the Light in a gallery, with a hand to play it with.
+`gallery.html` there is Put Out the Light in a gallery, with a hand to play it with. `ghost.html` is
+the ghost layer, with a phone to film it with.
 
 ## Adding a mode
 
@@ -193,11 +217,13 @@ class Hello(Mode):
 
 | File | Job |
 | --- | --- |
-| `ledbox/hw.py` | Pins, LED refresh, clock chip. The only file that touches hardware |
+| `ledbox/hw.py` | Pins, LED refresh, clock chip. Only this and `stream.py` touch hardware |
+| `ledbox/stream.py` | Sending rows of LEDs with PIO and DMA, for the ghost layer |
 | `ledbox/display.py`, `font.py` | Drawing, with 8 brightness levels a dot, and text |
 | `ledbox/modes.py` | What it can show |
 | `ledbox/scenes.py` | The moving pictures |
 | `ledbox/dark.py` | Put Out the Light: reading a hand from the light sensor, and moving the lights |
+| `ledbox/ghost.py` | The ghost layer: what's hidden, and hiding it |
 | `ledbox/box.py` | Rotation, buttons, commands |
 | `launcher.py`, `ledbox/update.py` | Choosing which version to run, and fetching new ones |
 | `ledbox/net.py`, `feeds.py`, `web.py`, `usb.py` | Fetching data and taking commands |
