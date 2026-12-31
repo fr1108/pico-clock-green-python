@@ -14,11 +14,12 @@ p{margin:0;max-width:62ch}
 #wall{padding:34px 0 0;transition:background .3s;background:#f0694b}
 #box{max-width:1000px;margin:auto;padding:0 20px;position:relative}
 #case{background:linear-gradient(#26282a,#131415);border-radius:14px;padding:14px;display:grid;grid-template-columns:minmax(0,1fr) 56px;gap:12px;box-shadow:inset 0 2px 0 #55585a,0 22px 0 -8px #0003}
-canvas{display:block;width:100%;background:#070908;border-radius:6px}
+canvas{display:block;width:100%;background:#060807;border-radius:6px}
 #keys{display:grid;gap:10px}
 #keys button{background:linear-gradient(#5b5f62,#36393b);color:#fff;border:0;border-radius:8px;font:inherit;font-size:13px;padding:0;box-shadow:0 3px 0 #000;touch-action:none;user-select:none;-webkit-user-select:none}
 #keys button:active,#keys button.down{transform:translateY(3px);box-shadow:none}
-#shelf{height:26px;background:#8f2f1b;margin-top:-2px}
+#shelf{height:64px;background:linear-gradient(#7a2614,#9c3822);margin-top:-2px;overflow:hidden;position:relative}
+#shine{position:absolute;left:50%;top:-6px;width:min(960px,92%);height:150px;transform:translateX(-50%);background:none;mix-blend-mode:screen;filter:blur(14px);opacity:.5}
 #floor{background:#ffd9c7;padding:26px 0 48px}
 main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 36px}
 @media(max-width:640px){main{grid-template-columns:minmax(0,1fr)}#case{grid-template-columns:minmax(0,1fr)}#keys{grid-template-columns:repeat(3,1fr)}#keys button{min-height:44px}}
@@ -31,8 +32,13 @@ input[type=range]{width:100%;height:44px;accent-color:#260d07}
 :focus-visible{outline:3px solid #1265d8;outline-offset:2px}
 small{font-size:14px}
 dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}dt{font-weight:700}dd{margin:0}
-#mind{margin-top:12px;font-weight:700;min-height:3em}
-#page{min-height:9em;margin:12px 0 4px;white-space:pre-line}
+#mind{min-height:11em}
+#stage{font-weight:700;margin-bottom:8px}
+.odds{display:grid;grid-template-columns:minmax(0,7.5em) minmax(0,1fr) 3em;gap:10px;align-items:center;padding:4px 0}
+.odds span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.odds i{height:16px;border-radius:4px;background:#e08d74;width:var(--p);min-width:3px}
+.odds.won{font-weight:700}.odds.won i{background:#260d07}
+#page{min-height:4.5em;margin:12px 0 4px;white-space:pre-line}
 #out{min-height:1.5em;font-weight:700}
 </style></head><body>
 <div id="wall">
@@ -41,27 +47,27 @@ dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}d
 <div id="box"><div id="case">
 <canvas id="led" role="img" aria-label="The LED display"></canvas>
 <div id="keys"><button id="k0">Top</button><button id="k1">Middle</button><button id="k2">Bottom</button></div>
-</div></div><div id="shelf"></div></div>
+</div></div><div id="shelf"><canvas id="shine" aria-hidden="true"></canvas></div></div>
 <div id="floor"><main>
 <section id="tale"><h2><label for="opening">Start a story</label></h2>
 <textarea id="opening" rows="1" maxlength="200">One day, a robot named Finlay</textarea>
 <div class="row"><button id="tell">Tell this story</button><button id="any">Make one up</button><button id="look">Watch it think</button></div>
-<p id="mind" hidden></p>
 <p id="page" aria-label="The story so far"></p>
+<div id="mind" hidden><p id="stage"></p><div id="odds"></div></div>
 <small id="pace"></small></section>
 <section><h2><label for="text">Send a message</label></h2>
 <textarea id="text" rows="2" maxlength="500">Tea's ready!</textarea>
 <div class="row"><button id="say">Show now</button><button id="beep">Show with beep</button><button id="keep">Keep in rotation</button></div>
 <p id="out" role="status">Starting the box…</p></section>
-<section><h2><label for="speed">Scrolling speed: <span id="pixels"></span></label></h2>
-<input type="range" id="speed" min="6" max="40" value="18"><small>In pixels a second. The box itself is set to 18.</small></section>
+<section><h2><label for="speed">Pace: <span id="pixels"></span></label></h2>
+<input type="range" id="speed" min="4" max="30" value="12"><small>Scrolling speed in pixels a second. The thinking view keeps pace with it. The box itself is set to 12.</small></section>
 <section><h2>Choose what it shows</h2><div class="row" id="modes"></div></section>
 <section><h2>Start a timer (minutes)</h2><div class="row" id="timers"></div></section>
 <section><h2><label for="room">Darken the room</label></h2>
 <input type="range" id="room" min="0" max="100" value="25"><small>On auto brightness, the box dims itself as the room gets darker.</small></section>
 <section><h2><label for="heat">Warm the room: <span id="degrees"></span></label></h2>
 <input type="range" id="heat" min="10" max="32" value="21"><small>The warmer the room, the wilder the next story. In the dark, stories begin at night.</small></section>
-<section><h2>Watching it think</h2><p>Each dot becomes one of the model's neurons, lit when it fires, for each of its five layers in turn. Words it nearly chose are crossed out, and the word it chose flashes. It slows down where it is least sure.</p></section>
+<section><h2>Watching it think</h2><p>The glowing patches are the model's own activity as it picks its next word, slowed down so you can follow. Each of its five layers washes over the one before. Every dot is one neuron blended with its neighbours, as in a real brain scan. Then the words it nearly picked roll past dimly, and the one it picked lights up.</p></section>
 <section><h2>Buttons on the box</h2><dl>
 <dt>Top</dt><dd>Next mode. Hold to go back to rotating.</dd>
 <dt>Middle</dt><dd>Watch the storyteller think, skip a headline, or start and pause the timer. Hold for a new story, or to reset the timer.</dd>
@@ -72,28 +78,48 @@ dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}d
 const $=id=>document.getElementById(id),cv=$('led'),g=cv.getContext('2d');
 const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 const side=['Move','Alarm','Count ↓','°F  °C','AM PM','Count ↑','Hourly','Auto'];
-let rows=[0,0,0,0,0,0,0,0],level=1,command=null,audio,tone;
-function paint(){
-  const w=cv.clientWidth*devicePixelRatio;if(!w)return;
-  const p=w/27.4,h=p*9.6;
-  if(cv.width!==Math.round(w)||cv.height!==Math.round(h)){cv.width=w;cv.height=h}
-  g.clearRect(0,0,cv.width,cv.height);
-  const x0=p*3.7,y0=p*1.6,shine=.3+.7*Math.pow(level,.35);
-  g.font=`700 ${p*.5}px Saira,sans-serif`;g.textBaseline='middle';
-  g.fillStyle='#b9c2bb';g.textAlign='center';
-  days.forEach((d,i)=>g.fillText(d,x0+(3.5+3*i)*p,p*.75));
-  g.textAlign='right';side.forEach((s,i)=>g.fillText(s,x0-p*.7,y0+i*p));
-  for(let y=0;y<8;y++)for(let x=0;x<24;x++){
-    if(y===0&&x>1&&(x-2)%3===0)continue;
-    const on=rows[y]>>>x&1,cx=x0+x*p,cy=y0+y*p;
-    if(on){g.fillStyle=`rgba(60,255,90,${.2*shine})`;g.beginPath();g.arc(cx,cy,p*.62,0,7);g.fill()}
-    g.fillStyle=on?`rgba(130,255,130,${shine})`:'#18201a';
-    g.beginPath();g.arc(cx,cy,p*.36,0,7);g.fill();
-  }
+let rows=Array(24).fill(0),level=1,command=null,audio,tone,dirty=true;
+const back=document.createElement('canvas'),lamp=document.createElement('canvas'),shine=$('shine'),sg=shine.getContext('2d');
+let P=0,X=0,Y=0;
+const print=(y,x)=>y===0&&x>1&&(x-2)%3===0;  // these columns have no LED in the top row
+function layout(){
+  const w=Math.round(cv.clientWidth*devicePixelRatio);if(!w)return;
+  P=w/27.4;X=P*3.7;Y=P*1.7;
+  cv.width=back.width=w;cv.height=back.height=Math.round(P*9.8);
+  const b=back.getContext('2d');
+  b.fillStyle='#060807';b.fillRect(0,0,w,cv.height);
+  b.font=`700 ${P*.5}px Saira,sans-serif`;b.textBaseline='middle';b.fillStyle='#a9b4ac';b.textAlign='center';
+  days.forEach((d,i)=>b.fillText(d,X+(3.5+3*i)*P,P*.75));
+  b.textAlign='right';side.forEach((t,i)=>b.fillText(t,X-P*.75,Y+i*P));
+  for(let y=0;y<8;y++)for(let x=0;x<24;x++)if(!print(y,x)){
+    const cx=X+x*P,cy=Y+y*P,f=b.createRadialGradient(cx-P*.1,cy-P*.12,0,cx,cy,P*.38);
+    f.addColorStop(0,'#26332a');f.addColorStop(.7,'#141c16');f.addColorStop(1,'#0b100c');
+    b.fillStyle=f;b.beginPath();b.arc(cx,cy,P*.37,0,7);b.fill()}
+  const s=Math.ceil(P*3.4);lamp.width=lamp.height=s;const l=lamp.getContext('2d'),c=s/2;
+  const halo=l.createRadialGradient(c,c,P*.2,c,c,c);
+  halo.addColorStop(0,'rgba(60,255,90,.42)');halo.addColorStop(.35,'rgba(40,230,80,.13)');halo.addColorStop(1,'rgba(20,200,60,0)');
+  l.fillStyle=halo;l.fillRect(0,0,s,s);
+  const core=l.createRadialGradient(c,c,0,c,c,P*.38);
+  core.addColorStop(0,'#f2fff0');core.addColorStop(.45,'#a6ffa0');core.addColorStop(.85,'#4dfa62');core.addColorStop(1,'rgba(50,240,80,0)');
+  l.fillStyle=core;l.beginPath();l.arc(c,c,P*.4,0,7);l.fill();
+  shine.width=w>>2;shine.height=cv.height>>2;dirty=true;
 }
-const ro=new ResizeObserver(paint);ro.observe(cv);document.fonts?.ready.then(paint);
-globalThis.drawRows=(...r)=>{rows=r;requestAnimationFrame(paint)};
-globalThis.setLevel=l=>{if(l!==level){level=l;paint()}};
+function paint(){
+  requestAnimationFrame(paint);
+  if(!dirty||!P)return;dirty=false;
+  g.globalCompositeOperation='source-over';g.globalAlpha=1;g.drawImage(back,0,0);
+  g.globalCompositeOperation='lighter';
+  const room=.35+.65*Math.pow(level,.35),s=lamp.width/2;
+  for(let y=0;y<8;y++)for(let x=0;x<24;x++){
+    const v=(rows[y]>>>x&1)+2*(rows[y+8]>>>x&1)+4*(rows[y+16]>>>x&1);
+    // Eyes see half the light as much more than half as bright.
+    if(v&&!print(y,x)){g.globalAlpha=room*Math.pow(v/7,.6);g.drawImage(lamp,X+x*P-s,Y+y*P-s)}
+  }
+  sg.globalCompositeOperation='copy';sg.save();sg.scale(1,-1);sg.drawImage(cv,0,-shine.height,shine.width,shine.height);sg.restore();
+}
+const ro=new ResizeObserver(layout);ro.observe(cv);document.fonts?.ready.then(layout);paint();
+globalThis.drawRows=(...r)=>{rows=r;dirty=true};
+globalThis.setLevel=l=>{if(l!==level){level=l;dirty=true}};
 globalThis.utcOffset=()=>-60*new Date().getTimezoneOffset();
 const down=[false,false,false];
 globalThis.isPressed=b=>down[b];
@@ -153,7 +179,7 @@ try{
     const t=performance.now(),r=llm.step();busy+=performance.now()-t;
     if(r!==1)return r;
     tokens++;return new TextDecoder().decode(bytes().slice(llm.text(),llm.text()+llm.length()))};
-  globalThis.llmScan=(n,i)=>bytes()[llm.scan(n)+i];
+  globalThis.llmScan=()=>{const at=llm.scan();return Array.from(bytes().slice(at,at+154)).join('')};globalThis.llmOdds=llm.odds;
   globalThis.llmRivals=llm.rivals;globalThis.llmConsider=llm.consider;globalThis.llmChance=llm.chance;
   const mp=await loadMicroPython({url:new URL('micropython.wasm',document.baseURI).href,heapsize:2e6});
   mp.FS.mkdir('/ledbox');
@@ -166,9 +192,13 @@ try{
   const speed=mp.globals.get('sim').speed;
   $('speed').oninput=()=>{$('pixels').textContent=$('speed').value;speed(+$('speed').value)};$('speed').oninput();
   send({story:''});
-  setInterval(()=>{const {text,looking,word,nearly}=JSON.parse(story()),put=(id,t)=>{if($(id).textContent!==t)$(id).textContent=t};
-    put('page',text);$('look').ariaPressed=looking;$('look').className=looking?'on':'';$('mind').hidden=!looking;
-    put('mind',word?`It chose “${word}”`+(nearly.length?`, and nearly said ${nearly.join(', ')}.`:'. Nothing else came close.'):'');
+  setInterval(()=>{const t=JSON.parse(story()),put=(id,v)=>{if($(id).textContent!==v)$(id).textContent=v};
+    put('page',t.text);$('look').ariaPressed=t.looking;$('look').className=t.looking?'on':'';$('mind').hidden=!t.looking;
+    put('stage',t.stage==='thinking'?`Thinking: layer ${t.layer||1} of 5`:t.stage==='nearly'?`It nearly wrote “${t.rivals[t.at]?.[0]}”`:`It wrote “${t.word}”`);
+    const all=t.stage==='thinking'?[]:[...t.rivals.map(([w,p],i)=>[w,p,t.stage==='chosen'||i<=t.at,false]),...(t.stage==='chosen'?[[t.word,t.chance,true,true]]:[])],now=JSON.stringify(all);
+    if($('odds').dataset.now!==now){$('odds').dataset.now=now;$('odds').replaceChildren(...all.filter(a=>a[2]).map(([w,p,,won])=>{
+      const d=document.createElement('div'),a=document.createElement('span'),b=document.createElement('i'),c=document.createElement('span');
+      d.className='odds'+(won?' won':'');a.textContent=w;b.style.setProperty('--p',100*p+'%');c.textContent=Math.max(1,Math.round(100*p))+'%';d.append(a,b,c);return d}))}
     if(tokens)$('pace').textContent=`${tokens} word pieces written so far. Your device took ${Math.max(1,Math.round(busy))} ms to think of them.`},200);
   setInterval(()=>show(JSON.parse(command('{}'))),500);
 }catch(e){$('out').textContent="The mockup couldn't start: "+e.message;console.error(e)}

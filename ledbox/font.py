@@ -42,6 +42,15 @@ _DIGITS = (
     b"\x36\x49\x49\x36", b"\x26\x49\x49\x3e",
 )
 
+# Narrow small letters, a to z, so that most single words fit on the screen.
+_NARROW = (
+    b"\x24\x54\x78", b"\x7f\x44\x38", b"\x38\x44\x44", b"\x38\x44\x7f", b"\x38\x54\x58", b"\x7e\x05\x01",
+    b"\x48\x54\x3c", b"\x7f\x04\x78", b"\x7d", b"\x40\x3d", b"\x7f\x10\x6c", b"\x7f",
+    b"\x7c\x04\x7c\x04\x78", b"\x7c\x04\x78", b"\x38\x44\x38", b"\x7c\x24\x18", b"\x18\x24\x7c", b"\x7c\x08\x04",
+    b"\x48\x54\x24", b"\x04\x3f\x44", b"\x3c\x40\x7c", b"\x1c\x60\x1c", b"\x3c\x40\x3c\x40\x3c", b"\x6c\x10\x6c",
+    b"\x4c\x50\x3c", b"\x64\x54\x4c",
+)
+
 _REPLACE = {
     "‘": "'", "’": "'", "‚": ",", "“": '"', "”": '"', "–": "-", "—": "-", "‑": "-",
     "…": "...", "\u00a0": " ", "\u200b": "", "\n": " ", "\r": " ", "\t": " ",
@@ -74,12 +83,12 @@ def _glyph(ch):
     return _ASCII[start:end]
 
 
-def render(text):
+def render(text, narrow=False):
     """Proportional text, as a bytearray of columns."""
     out = bytearray()
     for ch in text:
         for c in _REPLACE.get(ch, ch):
-            out.extend(_glyph(c))
+            out.extend(_NARROW[ord(c) - 97] if narrow and "a" <= c <= "z" else _glyph(c))
             out.append(0)
     return out[:-1]
 

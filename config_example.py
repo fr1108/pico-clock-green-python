@@ -14,7 +14,7 @@ NEWS_FEEDS = (
 )
 
 # Pixels a second. Lower is slower.
-SCROLL_SPEED = 18
+SCROLL_SPEED = 12
 
 # What to rotate through: clock, weather, news, message, story, timer
 ROTATION = ("clock", "weather", "news", "message", "story")

@@ -4,9 +4,10 @@ The model is native/llm, which is only in the story firmware; without it this mo
 nothing to show. The room sets the mood: the warmer it is, the wilder the writing, and
 in the dark every story begins at night.
 
-The middle button looks inside the model instead. Each dot is then one of its neurons,
-lit when it fires. As each word settles, the words it nearly chose appear and are crossed
-out, and the one it did choose flashes. It slows down where it is least sure.
+The middle button looks inside the model instead, slowed down enough to follow. First comes
+a scan of its neurons as it picks the next word, with each of its five layers washing over
+the one before. Then the words it nearly picked roll past dimly, and the one it did pick
+lights up.
 """
 import asyncio
 import random
@@ -17,7 +18,7 @@ try:
 except ImportError:
     llm = None
 
-from .display import WIDTH
+from .display import FULL, WIDTH, blank, fade, roll, sweep, text
 from .font import render
 
 AHEAD = 40  # columns to have ready beyond the right-hand edge
@@ -25,10 +26,17 @@ SLICE_MS = 12  # more than one llm.step() should take
 DARK = 58000
 NIGHT = "One night,"
 
-LAYER_MS = 80  # how long each of the model's five layers stays on screen
-RIVAL_MS = 450
-CHOSEN_MS = 650
-NEARLY = 0.05  # the chance a word needs to count as nearly chosen
+# Looking inside: how long each part takes when scrolling at 12 pixels a second. A slower
+# or faster scroll changes these to match.
+PACE = 1000 // 12
+LAYER_MS = 800
+ROLL_MS = 700
+RIVAL_MS = 1100
+GLOW_MS = 500
+CHOSEN_MS = 1800
+FRAME_MS = 25
+DIM = 2
+NEARLY = 0.1  # the chance a word needs to count as nearly chosen
 
 
 def mood(celsius):
@@ -56,8 +64,12 @@ class Story:
     def __init__(self):
         self.text = ""  # the story so far
         self.looking = False  # inside the model, rather than at the story
-        self.word = ""  # the last word looked at, and what it nearly was
-        self.rivals = []  # (word, chance)
+        # What the inside view is showing, for the simulator's page.
+        self.stage = "thinking"  # then "nearly", then "chosen"
+        self.layer = self.at = 0
+        self.word, self.chance, self.rivals = "", 1, []  # rivals are (word, chance)
+        self.told = ""  # the story up to the word on show
+        self._frame = None
         self._opening = None  # words someone asked for, until they're used
         self._blink = False
         self._begin_again()
@@ -66,7 +78,7 @@ class Story:
         self._writing = False
         self._columns = bytearray()  # written but not yet scrolled away
         self._at = -WIDTH  # the column at the left-hand edge
-        self._begun = None  # when looking, the next word's first piece and its rivals
+        self._begun = None  # when looking, the start of the next word: see _next_word
         self._changed = True
 
     def tell(self, opening):
@@ -132,19 +144,19 @@ class Story:
             self._columns.append(0)
 
     async def _scroll(self, box, stop):
-        ms = box.display.ms
         if self._begun:
             self._add(self._begun[0])
             self._begun = None
         due = time.ticks_ms()
         resting = False
+        part = 0
         while True:
-            box.display.draw(self._columns, self._at)
-            due = time.ticks_add(due, ms)
+            box.display.draw(self._columns, self._at, part)
+            due = time.ticks_add(due, box.display.wait(part))
             while not resting:
                 ready = len(self._columns) - self._at - WIDTH
                 spare = time.ticks_diff(due, time.ticks_ms())
-                if ready > AHEAD or (ready > 0 and spare < SLICE_MS):
+                if ready > AHEAD or (ready > 1 and spare < SLICE_MS):
                     break
                 new = self._write(box)
                 if new is not None:
@@ -159,6 +171,10 @@ class Story:
             await asyncio.sleep_ms(max(0, -late))
             if self._changed:
                 raise _Changed
+            part += 1
+            if part < box.display.parts:
+                continue
+            part = 0
             self._at += 1
             if self._at > 200:  # forget what has gone
                 self._columns = self._columns[200:]
@@ -177,14 +193,25 @@ class Story:
             if self._changed:
                 raise _Changed
 
-    async def _next_piece(self, box):
-        """The next text, or False, showing each layer of neurons on the way to it."""
+    async def _move(self, box, how, frame, ms):
+        """Go from what's on screen to `frame`, by display.fade, sweep or roll."""
+        ms = ms * box.display.ms // PACE
+        old = self._frame
+        start = time.ticks_ms()
         while True:
-            new = self._write(box)
-            if new is not None:
-                return new
-            box.display.draw(llm.scan(WIDTH))
-            await self._hold(LAYER_MS)
+            done = time.ticks_diff(time.ticks_ms(), start)
+            if done >= ms:
+                break
+            t = done * 256 // ms
+            t = t * t * (768 - 2 * t) >> 16  # start and stop gently
+            self._frame = how(old, frame, t)
+            box.display.paint(self._frame)
+            await self._hold(FRAME_MS)
+        self._frame = frame
+        box.display.paint(frame)
+
+    async def _rest(self, box, ms):
+        await self._hold(ms * box.display.ms // PACE)
 
     async def _nearly(self, before):
         """The words that could have come next. `before` is the word already there."""
@@ -209,61 +236,96 @@ class Story:
                 found.append((word, llm.chance()))
         return found
 
-    async def _word(self, box, word, ms):
-        """Show a word, sliding along it if it's too long. Returns the columns on screen."""
-        columns = render(word)
+    async def _next_word(self, box):
+        """Work out one word: (word, its chance, its rivals, five scans, whether the story
+        ended, the story up to there). The scans are from the moment the model chose how the word would start."""
+        word, chance, rivals, scans = self._begun or ("", 1, [], None)
+        self._begun = None
+        while True:
+            seen = []
+            new = None
+            while new is None:
+                new = self._write(box)
+                if new is None:
+                    seen.append(llm.scan())
+                await asyncio.sleep_ms(0)
+                if self._changed:
+                    raise _Changed
+            if new is False:
+                break
+            if word and new[:1] in (" ", "\n"):
+                odds = llm.odds()
+                self._begun = (new, odds, [], seen)
+                rivals_next = await self._nearly(word.strip())
+                if self._changed:
+                    raise _Changed
+                self._begun = (new, odds, rivals_next, seen)
+                break
+            word += new
+            chance *= llm.odds()
+            scans = scans or seen
+        told = self.text
+        if self._begun:
+            told = told[:len(told) - len(self._begun[0])]
+        word = word.strip()
+        return word, chance, [r for r in rivals if r[0] != word], scans, new is False, told
+
+    async def _show_word(self, box, word, how, level):
+        """Bring a word on, and slide along it if it's too long. Returns where it ended."""
+        columns = render(word, narrow=True)
         spare = WIDTH - len(columns)
-        if spare >= 0:
-            left = spare // 2
-            columns = bytes(left) + columns + bytes(spare - left)
-        for start in range(max(0, -spare)):
-            box.display.draw(columns, start)
-            await self._hold(200 if start == 0 else 40)
-        columns = columns[-WIDTH:]
-        box.display.draw(columns)
-        await self._hold(ms)
-        return columns
+        start = -(spare // 2) if spare >= 0 else 0
+        await self._move(box, how, text(columns, level, start), ROLL_MS)
+        if spare < 0:
+            await self._rest(box, 400)
+            for start in range(-spare):
+                for part in (0, 4, 8, 12):
+                    self._frame = text(columns, level, start, part)
+                    box.display.paint(self._frame)
+                    await self._hold(box.display.ms // 4)
+            start = -spare
+            self._frame = text(columns, level, start)
+            box.display.paint(self._frame)
+        return columns, start
 
     async def _think(self, box, stop):
         self._columns = bytearray()
         self._at = -WIDTH
+        self._frame = blank()
+        self.stage = "thinking"
+        if self._writing and not self._begun:  # part-way through a word, so finish that first
+            await self._next_word(box)
+        ahead = await self._next_word(box)
         while True:
-            word, rivals = self._begun or ("", [])
-            self._begun = None
-            while True:
-                new = await self._next_piece(box)
-                if new is False:
-                    break
-                if word and new[:1] in (" ", "\n"):
-                    self._begun = (new, [])
-                    nearly = await self._nearly(word.strip())
-                    if self._changed:
-                        raise _Changed
-                    self._begun = (new, nearly)
-                    break
-                word += new
-            word = word.strip()
+            word, chance, rivals, scans, over, told = ahead
+            self.stage = "thinking"
+            for i, scan in enumerate(scans or ()):
+                self.layer = i + 1
+                await self._move(box, sweep, scan, LAYER_MS)
             self.word = word
-            self.rivals = [r for r in rivals if r[0] != word]
-            for rival, _ in self.rivals:
-                columns = bytearray(await self._word(box, rival, RIVAL_MS))
-                for x in range(WIDTH):  # cross it out
-                    columns[x] |= 8
-                    if x % 4 == 3:
-                        box.display.draw(columns)
-                        await self._hold(20)
-                box.display.draw(columns)
-                await self._hold(150)
+            self.chance = chance
+            self.rivals = rivals
+            how = fade  # the first word forms out of the scan, and the rest roll up after it
+            for i, (rival, _) in enumerate(rivals):
+                self.stage = "nearly"
+                self.at = i
+                await self._show_word(box, rival, how, DIM)
+                await self._rest(box, RIVAL_MS)
+                how = roll
+            self.stage = "chosen"
+            self.told = told
+            began = time.ticks_ms()
             if word:
-                columns = await self._word(box, word, 0)
-                box.display.draw(bytes(c ^ 127 for c in columns))
-                await self._hold(120)
-                box.display.draw(columns)
-                await self._hold(CHOSEN_MS)
-            if new is False:
-                box.display.draw(b"")
-                await self._hold(1000)
-            if self._time_to_go(box, stop, False if new is False else word):
+                columns, start = await self._show_word(box, word, how, DIM)
+                await self._move(box, fade, text(columns, FULL, start), GLOW_MS)
+                began = time.ticks_ms()
+            leaving = self._time_to_go(box, stop, False if over else word)
+            if not leaving:  # think of the next one while this one is up
+                ahead = await self._next_word(box)
+            await self._hold(CHOSEN_MS * box.display.ms // PACE - time.ticks_diff(time.ticks_ms(), began))
+            if over or leaving:
+                await self._move(box, fade, blank(), 1000)
+            if leaving:
                 return
 
     # Buttons

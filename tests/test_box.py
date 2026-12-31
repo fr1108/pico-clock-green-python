@@ -176,8 +176,8 @@ async def test_every_egg_plays():
             drawn = []
             draw = box.display.draw
 
-            def record(columns, start=0):
-                draw(columns, start)
+            def record(columns, start=0, part=0):
+                draw(columns, start, part)
                 drawn.append(any(r >> 2 for r in box.hw.rows[1:]))
                 assert not any(r >> 24 for r in box.hw.rows), word
 

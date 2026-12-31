@@ -5,7 +5,8 @@
 //
 // and to look inside, as engine.h explains:
 //
-//     llm.scan(columns)  -> bytes, 7 neurons to a column
+//     llm.scan()         -> a picture of the last layer: 7 rows of 22 levels, 0 to 7
+//     llm.odds()         -> how likely the latest text was, 0 to 1
 //     llm.rivals(least)  -> how many other pieces came close to being chosen
 //     llm.consider(n)       then step() until False for the word it would have made
 //     llm.chance()       -> how likely that word was, 0 to 1
@@ -50,13 +51,18 @@ static mp_obj_t step(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(step_obj, step);
 
-static mp_obj_t scan(mp_obj_t columns) {
+static mp_obj_t scan(void) {
     vstr_t out;
-    vstr_init_len(&out, mp_obj_get_uint(columns));
-    llm_scan((uint8_t *)out.buf, out.len);
+    vstr_init_len(&out, LLM_DOTS);
+    llm_scan((uint8_t *)out.buf);
     return mp_obj_new_bytes_from_vstr(&out);
 }
-static MP_DEFINE_CONST_FUN_OBJ_1(scan_obj, scan);
+static MP_DEFINE_CONST_FUN_OBJ_0(scan_obj, scan);
+
+static mp_obj_t odds(void) {
+    return mp_obj_new_float_from_f(llm_odds());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(odds_obj, odds);
 
 static mp_obj_t rivals(mp_obj_t least) {
     return MP_OBJ_NEW_SMALL_INT(llm_rivals(mp_obj_get_float_to_f(least)));
@@ -83,6 +89,7 @@ static const mp_rom_map_elem_t globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&start_obj) },
     { MP_ROM_QSTR(MP_QSTR_step), MP_ROM_PTR(&step_obj) },
     { MP_ROM_QSTR(MP_QSTR_scan), MP_ROM_PTR(&scan_obj) },
+    { MP_ROM_QSTR(MP_QSTR_odds), MP_ROM_PTR(&odds_obj) },
     { MP_ROM_QSTR(MP_QSTR_rivals), MP_ROM_PTR(&rivals_obj) },
     { MP_ROM_QSTR(MP_QSTR_consider), MP_ROM_PTR(&consider_obj) },
     { MP_ROM_QSTR(MP_QSTR_chance), MP_ROM_PTR(&chance_obj) },

@@ -6,6 +6,7 @@
 #include "engine.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(__ARM_FEATURE_DSP) && __ARM_FEATURE_DSP
@@ -21,6 +22,8 @@ enum {
 // hardly saw them in training, so ordinary letters must not be read as these.
 enum { BOS = 1, EOS = 2, FIRST_BYTE = 3, FIRST_PIECE = 259 };
 #define TOP_P 0.9f
+
+#include "layout.h"
 
 typedef struct {
     const float *scale;  // one per row
@@ -52,6 +55,7 @@ static const char *text;
 static size_t text_len;
 
 static float neurons[HIDDEN];
+static int scanned;  // the layer they belong to
 static float odds[VOCAB];  // the chance each token had of being picked
 static int chose;  // whether the latest token was a choice at all
 static struct { int token; float chance; } rivals[LLM_RIVALS];
@@ -253,6 +257,7 @@ static void feed_forward(int n) {
         a[i] *= b[i] / (1 + expf(-a[i]));
     }
     memcpy(neurons, a, sizeof neurons);
+    scanned = n;
     multiply(in, l->w2, a, DIM, HIDDEN);
     for (int i = 0; i < DIM; i++) {
         x[i] += in[i];
@@ -366,6 +371,7 @@ void llm_start(const char *s, size_t len, float temperature, uint32_t seed) {
     text_len = 0;
     chose = aside.active = 0;
     memset(neurons, 0, sizeof neurons);
+    scanned = 0;
 }
 
 static int is_letter(char c) {
@@ -465,19 +471,45 @@ int llm_position(void) {
     return pos;
 }
 
-void llm_scan(uint8_t *columns, int n) {
-    // Firing means standing out from the rest of the layer. About one in six do.
-    float sum = 0;
+void llm_scan(uint8_t *levels) {
+    enum { WIDTH = 22, HEIGHT = LLM_DOTS / WIDTH };
+    float strength[LLM_DOTS], dot[LLM_DOTS], sum = 0, most = 0;
     for (int i = 0; i < HIDDEN; i++) {
         sum += neurons[i] * neurons[i];
     }
-    float usual = sqrtf(sum / HIDDEN);
-    for (int c = 0; c < n; c++) {
-        columns[c] = 0;
-        for (int y = 0; y < 7 && c * 7 + y < HIDDEN; y++) {
-            columns[c] |= (fabsf(neurons[c * 7 + y]) > usual) << y;
+    float limit = 2.5f * sqrtf(sum / HIDDEN);  // so that one loud neuron can't drown the rest
+    for (int i = 0; i < LLM_DOTS; i++) {
+        float a = fabsf(neurons[layout[scanned][i]]);
+        strength[i] = a < limit ? a : limit;
+    }
+    sum = 0;
+    for (int i = 0; i < LLM_DOTS; i++) {
+        float total = 0, weight = 0;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int y = i / WIDTH + dy, x = i % WIDTH + dx;
+                if (y >= 0 && y < HEIGHT && x >= 0 && x < WIDTH) {
+                    float w = (2 - abs(dy)) * (2 - abs(dx));
+                    total += w * strength[y * WIDTH + x];
+                    weight += w;
+                }
+            }
+        }
+        dot[i] = total / weight;
+        sum += dot[i];
+        if (dot[i] > most) {
+            most = dot[i];
         }
     }
+    float mean = sum / LLM_DOTS;  // the quieter half stays dark
+    for (int i = 0; i < LLM_DOTS; i++) {
+        float v = most > mean ? (dot[i] - mean) / (most - mean) * 7 + 0.5f : 0;
+        levels[i] = v > 0 ? (uint8_t)v : 0;
+    }
+}
+
+float llm_odds(void) {
+    return chose ? odds[token] : 1;
 }
 
 int llm_rivals(float least) {

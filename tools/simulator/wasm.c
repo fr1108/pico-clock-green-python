@@ -11,7 +11,8 @@ EXPORT(prompt) char *get_prompt(void) { return prompt; }
 EXPORT(load) int load(void) { return llm_load(file); }
 EXPORT(start) void start(int len, float temperature, int seed) { llm_start(prompt, len, temperature, seed); }
 EXPORT(step) int step(void) { return llm_step(); }
-EXPORT(scan) const uint8_t *scan(int n) { static uint8_t out[32]; llm_scan(out, n < 32 ? n : 32); return out; }
+EXPORT(scan) const uint8_t *scan(void) { static uint8_t out[LLM_DOTS]; llm_scan(out); return out; }
+EXPORT(odds) float odds(void) { return llm_odds(); }
 EXPORT(rivals) int rivals(float least) { return llm_rivals(least); }
 EXPORT(consider) void consider(int n) { llm_consider(n); }
 EXPORT(chance) float chance(void) { return llm_chance(); }

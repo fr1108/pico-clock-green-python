@@ -11,7 +11,7 @@ import asyncio
 import llm
 from fake import FakeHardware
 from ledbox import box as box_module
-from ledbox import settings, story
+from ledbox import display, settings, story
 from ledbox.font import render
 
 box_module.STATE_FILE = "/tmp/ledbox-test-story.json"
@@ -77,9 +77,9 @@ async def test_every_column_scrolls_past_once():
     seen = bytearray()
     draw = box.display.draw
 
-    def record(columns, start=0):
-        draw(columns, start)
-        if box.current == "story":
+    def record(columns, start=0, part=0):
+        draw(columns, start, part)
+        if box.current == "story" and part == 0:
             seen.append(sum((box.hw.rows[y + 1] >> 23 & 1) << y for y in range(7)))
 
     box.display.draw = record
@@ -143,10 +143,11 @@ def test_looking_inside_leaves_the_story_alone():
         if new is False:
             break
         if new is None:
-            lit = sum(bin(c).count("1") for c in llm.scan(22))
-            assert 0 < lit < 77, lit  # usually about 25 of 154
+            scan = llm.scan()
+            assert len(scan) == 154 and max(scan) == 7 and 30 < scan.count(b"\0") < 154
             continue
         out += new
+        assert 0 < llm.odds() <= 1
         last = 1
         for i in range(llm.rivals(0.05)):
             llm.consider(i)
@@ -163,46 +164,64 @@ def test_looking_inside_leaves_the_story_alone():
     assert out.decode() == plain and found > 50
 
 
-class Fast:  # `asyncio`, without the waiting
-    def __getattr__(self, name):
-        return getattr(asyncio, name)
-
-    async def sleep_ms(self, _):
-        await asyncio.sleep_ms(0)
-
-
 async def test_brain_shows_every_word():
     box = new_box()
     tale = box.modes["story"]
     shown = []
-    real, story.asyncio = tale._word, Fast()
+    real = tale._move
 
-    async def word(b, w, ms):
-        columns = await real(b, w, ms)
-        assert len(columns) == 22 and any(columns), w
-        if ms == 0:
-            shown.append((w, tale.rivals))
-        return columns
+    async def move(b, how, frame, ms):  # no waiting, but check where each move ends
+        await real(b, how, frame, 0)
+        assert len(frame) == 154 and max(frame) <= 7
+        if tale.stage == "chosen" and max(frame) == 7:
+            assert (tale.told.split() or [""])[-1] == tale.word, (tale.told, tale.word)
+            shown.append((tale.word, tale.chance, tale.rivals))
 
-    tale._word = word
-    try:
-        box.command({"brain": True, "story": "A cat"})
-        assert box.status()["brain"]
-        await run(box, 1500)
-    finally:
-        story.asyncio = asyncio
-    words = [w for w, _ in shown]
-    end = len(words)
-    for i in range(1, end):  # only check the first story
-        if words[i] in ("Once", "One") and words[i - 1][-1] in '.!?"':
-            end = i
-            break
-    else:
-        assert tale.text.split()[:end] == words, (tale.text, words)
-    assert words[:2] == ["A", "cat"] and end > 20
-    assert not shown[0][1] and not shown[1][1]  # those were given, not chosen
-    assert any(r for _, r in shown)
-    assert all(w != r and c >= story.NEARLY for w, rs in shown for r, c in rs)
+    async def hold(ms):
+        await asyncio.sleep_ms(0)
+        if tale._changed:
+            raise story._Changed
+
+    tale._move, tale._hold = move, hold
+    box.command({"brain": True, "story": "A cat"})
+    assert box.status()["brain"]
+    await run(box, 500)
+    words = [w for w, _, _ in shown]
+    assert words[:2] == ["A", "cat"] and len(words) > 20, words
+    assert shown[0][1:] == shown[1][1:] == (1, [])  # those were given, not chosen
+    assert any(rivals for _, _, rivals in shown)
+    for w, chance, rivals in shown:
+        assert 0 < chance <= 1
+        assert all(w != r and c >= story.NEARLY for r, c in rivals)
+
+
+def test_moves_start_and_end_in_the_right_place():
+    a = display.text(render("ab"), 7)
+    b = display.text(render("hi"), 3, -4)
+    assert max(b) == 3
+    for how in (display.fade, display.sweep, display.roll):
+        assert how(a, b, 0) == a and how(a, b, 256) == b, how
+        for t in range(0, 257, 8):
+            frame = how(a, b, t)
+            assert len(frame) == 154 and max(frame) <= 7
+
+
+def test_levels_reach_the_leds():
+    hw = FakeHardware()
+    screen = display.Display(hw, 12)
+    level = lambda x, y: sum((hw.rows[p * 8 + y + 1] >> (x + 2) & 1) << p for p in range(3))
+    screen.light("alarm", True)
+    screen.paint(bytes(i % 8 for i in range(154)))
+    assert all(level(x, y) == (y * 22 + x) % 8 for y in range(7) for x in range(22))
+    # Part-way between columns, an edge is shared between two dots.
+    screen.draw(b"\0\x01\0")
+    assert (level(0, 0), level(1, 0)) == (0, 7)
+    screen.draw(b"\0\x01\0", 0, 1)
+    assert (level(0, 0), level(1, 0)) == (2, 5)
+    assert all(hw.rows[p * 8 + 1] & 3 == 3 for p in range(3))  # the alarm light is still on
+    for speed in (1, 12, 30, 200):
+        screen.set_speed(speed)
+        assert sum(screen.wait(p) for p in range(screen.parts)) == screen.ms
 
 
 async def test_switching_in_and_out():

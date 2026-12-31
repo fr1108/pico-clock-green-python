@@ -23,9 +23,14 @@ int llm_position(void);
 
 // Looking inside
 
-// Which neurons are firing in the layer that just ran, one bit each, 7 to a byte so that
-// each byte is a column of the display. There are 172, so 24 bytes show nearly all.
-void llm_scan(uint8_t *columns, int n);
+// A picture of the layer that just ran, like a brain scan: 7 rows of 22 dots, each 0 to 7.
+// A dot is a neuron blended with its neighbours. 154 of the layer's 172 are shown, laid
+// out so that those which tend to fire together sit together.
+#define LLM_DOTS 154
+void llm_scan(uint8_t *levels);
+
+// How likely the latest piece was to be picked. 1 if it came from the prompt.
+float llm_odds(void);
 
 // The word pieces that came closest to being chosen instead of the latest one, likeliest
 // first, leaving out any below `least`. Call straight after LLM_TEXT. Returns how many

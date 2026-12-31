@@ -5,7 +5,7 @@ from array import array
 
 class FakeHardware:
     def __init__(self):
-        self.rows = array("I", [0] * 8)
+        self.rows = array("I", [0] * 24)
         self.level = None
         self.dark = 20000
         self.down = [False] * 3

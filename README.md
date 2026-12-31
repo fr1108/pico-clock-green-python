@@ -47,20 +47,25 @@ the way, so remove those first.
 - `{"story": "One day, a robot named Finlay"}` starts one with your words.
 - The Move light flickers with each new piece of a word.
 
-Press the middle button during a story to look inside the model. Each dot is one of its
-neurons, lit when it fires: 154 of the 172 in each layer, for each of the five layers in
-turn. When a word settles, the words it nearly chose are shown crossed out, and the one it
-chose flashes. "Nearly" means it had at least a 5% chance. Press again to go back to reading.
+Press the middle button during a story to look inside the model, slowed down enough to
+follow. Press again to go back to reading.
+
+1. **A scan** of the model as it picks its next word. Each of its five layers washes over
+   the one before. A dot is one neuron blended with its neighbours, and neurons that tend to
+   fire together sit together. 154 of the 172 in each layer are shown.
+2. **The words it nearly picked** roll past dimly: those with at least a 10% chance.
+3. **The word it did pick** lights up.
 
 | | |
 | --- | --- |
 | Model | [stories260K](https://huggingface.co/karpathy/tinyllamas) by Andrej Karpathy (MIT), 264,128 weights, trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories) |
 | Size | 280 KB of flash at 8 bits a weight, and about 195 KB of RAM |
 | Work | 1.6 to 2.2 million instructions per word piece, averaged over two stories in an emulator |
-| Speed | **Not measured on a real Pico.** Estimated at 25 to 50 word pieces a second; scrolling needs 1 or 2 |
+| Speed | **Not measured on a real Pico.** Estimated at 25 to 50 word pieces a second; the display needs about 1 |
 
 `native/llm/engine.c` does the thinking, `ledbox/story.py` shows it, and
-`tools/llm/convert.py` makes the model file.
+`tools/llm/convert.py` makes the model file. `tools/llm/layout.py` decides which dot is
+which neuron.
 
 ## Buttons
 
@@ -129,7 +134,7 @@ class Hello(Mode):
 | File | Job |
 | --- | --- |
 | `ledbox/hw.py` | Pins, LED refresh, clock chip. The only file that touches hardware |
-| `ledbox/display.py`, `font.py` | Drawing and text |
+| `ledbox/display.py`, `font.py` | Drawing, with 8 brightness levels a dot, and text |
 | `ledbox/modes.py` | What it can show |
 | `ledbox/box.py` | Rotation, buttons, commands |
 | `ledbox/net.py`, `feeds.py`, `web.py`, `usb.py` | Fetching data and taking commands |

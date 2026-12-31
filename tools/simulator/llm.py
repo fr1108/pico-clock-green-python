@@ -15,8 +15,12 @@ def step():
     return new.encode()
 
 
-def scan(columns):
-    return bytes(int(js.llmScan(columns, i)) for i in range(columns))
+def scan():
+    return bytes(ord(c) - 48 for c in js.llmScan())
+
+
+def odds():
+    return js.llmOdds()
 
 
 def rivals(least):
