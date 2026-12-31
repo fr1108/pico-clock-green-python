@@ -5,13 +5,14 @@ from the top folder:
 """
 import sys
 
-sys.path[:0] = ["native/radio"]
+sys.path[:0] = [".", "tests", "native/radio"]
 import io
 import math
 import random
 import struct
 
 import radio_probe
+from fake import FakeHardware
 from radio_probe import LCN, compare, cores
 
 EROM = 0x18109000
@@ -118,5 +119,63 @@ for chip in (FakeChip(estimate=False), FakeChip(kind=3), FakeChip(busy=1)):
     assert lines[-1].startswith("RESULT: no channel estimate"), lines
     assert {t for _, t, _, _ in records(data)} == {255}
     assert any(line.startswith("reg 010:") for line in lines)
+
+# All of it, as it runs on the box, with the real display code
+
+
+class Module:
+    def __init__(self, **names):
+        for name, value in names.items():
+            setattr(self, name, value)
+
+
+class Wlan(FakeChip):
+    PM_NONE = 0
+
+    def __init__(self, itf):
+        super().__init__()
+
+    def active(self, on):
+        pass
+
+    def isconnected(self):
+        return True
+
+    def config(self, pm):
+        assert pm == self.PM_NONE
+
+    def ifconfig(self):
+        return ("192.168.1.2", "255.255.255.0", "127.0.0.1", "127.0.0.1")
+
+
+class Box(FakeHardware):
+    def __init__(self):
+        super().__init__()
+        boxes.append(self)
+
+
+boxes, resets = [], []
+chip = FakeChip()
+real_table = chip.table
+
+
+def table(*args):
+    chip.nudge()  # here a packet is a real one, sent to this computer
+    assert any(boxes[0].rows)  # there's a word on the display
+    return real_table(*args)
+
+
+chip.table = table
+sys.modules["machine"] = Module(reset=lambda: resets.append(1))
+sys.modules["network"] = Module(WLAN=Wlan, STA_IF=0)
+sys.modules["radio"] = chip
+sys.modules["ledbox.hw"] = Module(Hardware=Box)
+radio_probe.LOG, radio_probe.DATA = "/tmp/ledbox-radio.log", "/tmp/ledbox-radio.bin"
+radio_probe.PHASES = (("STILL", 1), ("WALK", 1))
+radio_probe.run()
+with open(radio_probe.LOG) as f:
+    log = f.read()
+assert "FAILED" not in log and "RESULT: tables [30] change" in log, log
+assert resets == [1]
 
 print("ok")

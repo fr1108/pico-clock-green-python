@@ -210,15 +210,13 @@ class Probe:
             self.log("RESULT: no channel estimate found this way. Signal strength was recorded")
 
 
-def _screen():
+def _screen(hw):
     from ledbox.display import Display
     from ledbox.font import render
-    from ledbox.hw import Hardware
 
-    hw = Hardware()
     hw.brightness(0.3)
     display = Display(hw, 12)
-    return lambda word: display.draw(display.centre(render(word)))
+    return lambda word: display.centre(render(word))
 
 
 def run():
@@ -228,8 +226,9 @@ def run():
     import socket
 
     from ledbox import settings
+    from ledbox.hw import Hardware
 
-    show = _screen()
+    show = _screen(Hardware())
     show("WIFI")
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
@@ -259,7 +258,7 @@ def run():
 
         try:
             show("TEST")
-            Probe(radio, wlan, nudge, show, log).run(out)
+            Probe(radio, wlan, nudge, show, log).run(out, PHASES)
         except Exception as e:
             log("FAILED: " + repr(e))
     show("DONE")
