@@ -2,7 +2,7 @@
 
 Turns the Waveshare [Pico-Clock-Green](https://www.waveshare.com/wiki/Pico-Clock-Green)
 into a small scrolling display: news headlines, the weather, messages from your
-phone, a timer, moving pictures, and still a clock. Written in MicroPython for the **Pico 2 W**; a Pico W
+phone, a timer, moving pictures, an artwork you play with your hand, and still a clock. Written in MicroPython for the **Pico 2 W**; a Pico W
 should work too, and boards without Wi-Fi can be fed over USB.
 
 > Not yet run on a real box. It has been tested in MicroPython on a computer, in the
@@ -36,6 +36,32 @@ them all.
 
 If your `config.py` sets `ROTATION`, add `"art"` to it. To make your own picture, see
 `ledbox/scenes.py`.
+
+## Put Out the Light
+
+An artwork, and a clock that won't tell you the time. Soft glows drift about, and only the dark
+makes them into a time. Choose `dark` with the top button or the control page. It also takes a turn
+in the rotation, unless your `config.py` sets `ROTATION` without it.
+
+The light sensor looks out of the right-hand end of the case, above the USB socket, and that is all
+you play it with:
+
+| You | The lights |
+| --- | --- |
+| Bring a hand near that end | Lean over to meet it, and brighten |
+| Wave | Stir, and swirl faster |
+| Cover it | Rush together as the time, and light up the day |
+| Let go | Fly off. The longer you held them, the harder they go |
+| Shine a torch at it | Shrink away from it |
+| Turn off every light in the room | Tell you the time until there is light again |
+| Leave them alone | Drift over to the sensor now and then, to ask |
+
+It measures the room for itself and follows it through the day. Anything that shades it for more
+than a minute and a half counts as the room, not a hand. The middle button puts out the light
+for six seconds, if you'd rather press something.
+
+If a hand does too much or too little in your room, change `HAND`, `COVER` and `UNCOVER` in
+`ledbox/dark.py`. `"darkness"` in `http://ledbox.local/api` is what the sensor says now, from 0 to 65535.
 
 ## Stories
 
@@ -83,7 +109,7 @@ which neuron.
 | Button | Press | Hold |
 | --- | --- | --- |
 | Top | Next mode | Back to rotating |
-| Middle | Next picture; watch the story being thought up; skip a headline; start or pause the timer | New story; reset the timer |
+| Middle | Next picture; put out the light; watch the story being thought up; skip a headline; start or pause the timer | New story; reset the timer |
 | Bottom | Brightness; timer length before it starts | A surprise |
 
 ## Send it things
@@ -98,7 +124,7 @@ curl http://ledbox.local/api -H 'Content-Type: application/json' -d '{"say": "Di
 | --- | --- |
 | `"say": "text"` | Interrupts and scrolls it. Add `"times": 3` or `"beep": true` |
 | `"message": "text"` | Keeps it in the rotation |
-| `"mode": "news"` | Stays on `clock`, `art`, `news`, `weather`, `message`, `story` or `timer`; `auto` rotates |
+| `"mode": "news"` | Stays on `clock`, `art`, `dark`, `news`, `weather`, `message`, `story` or `timer`; `auto` rotates |
 | `"timer": 10` | Starts a timer, in minutes |
 | `"art": "sea"` | Stays on a picture; `""` plays them all |
 | `"brain": true` | Watches the storyteller think; `false` goes back to the story |
@@ -151,6 +177,8 @@ python tools/simulator/build.py out
 python -m http.server -d out
 ```
 
+`gallery.html` there is Put Out the Light in a gallery, with a hand to play it with.
+
 ## Adding a mode
 
 Write a class in `ledbox/modes.py` with a `name` and a `show`, and add it to `MODES`:
@@ -169,6 +197,7 @@ class Hello(Mode):
 | `ledbox/display.py`, `font.py` | Drawing, with 8 brightness levels a dot, and text |
 | `ledbox/modes.py` | What it can show |
 | `ledbox/scenes.py` | The moving pictures |
+| `ledbox/dark.py` | Put Out the Light: reading a hand from the light sensor, and moving the lights |
 | `ledbox/box.py` | Rotation, buttons, commands |
 | `launcher.py`, `ledbox/update.py` | Choosing which version to run, and fetching new ones |
 | `ledbox/net.py`, `feeds.py`, `web.py`, `usb.py` | Fetching data and taking commands |

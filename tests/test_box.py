@@ -8,6 +8,8 @@ sys.path[:0] = [".", "tests"]
 import asyncio
 import json
 import os
+import random
+import time
 
 from fake import FakeHardware
 from ledbox import box as box_module
@@ -278,6 +280,127 @@ async def test_art_ends_on_the_time():
             assert any(f != plain for f in seen)
     finally:
         modes.time, modes.asyncio = real, asyncio
+
+
+def reading(stops):
+    """What the light sensor says, this many doublings of its resistance up from 100k."""
+    return int(65536 * 2 ** stops / (1 + 2 ** stops))
+
+
+def test_shade():
+    """Hands, dusk, lamps and torches, in rooms from sunny to dim."""
+    from ledbox.dark import Shade
+
+    def run(shade, stops, ms):
+        dark = 0
+        for _ in range(ms // 40):
+            shade.update(reading(stops + random.uniform(-0.08, 0.08)), 40)
+            dark += shade.dark
+        return dark * 40
+
+    for room in (-6, -4, -2, 0, 1.5):
+        shade = Shade(reading(room))
+        assert not run(shade, room, 20_000), room
+        assert not run(shade, room + 0.6, 600) and shade.lean > 50, room  # a hand coming near
+        assert run(shade, room + 2.2, 1000) > 800 and shade.lean == 256, room  # and over it
+        assert run(shade, room + 1.5, 30_000) == 30_000, room  # lit a little by the LEDs
+        assert abs(shade.room_reading() - reading(room)) < 3000, room
+        assert run(shade, room, 1000) < 300 and shade.lean < 50, room
+        assert not shade.glare
+        run(shade, room - 2, 300)
+        assert shade.glare > 100, room  # a torch
+        run(shade, room - 2, 20_000)
+        assert not shade.glare, room  # it was only the big light going on
+        # Putting out one light of several, or leaving something in front of it for good
+        assert run(shade, room, 60_000) > 59_000, room
+        run(shade, room, 60_000)
+        assert not shade.dark, room
+
+    shade = Shade(reading(-3))
+    dark = 0
+    for i in range(600):  # dusk, over ten minutes
+        dark += run(shade, -3 + i * 0.009, 1000)
+    assert not dark
+    assert run(shade, 4, 200_000) > 199_000  # with no light at all, it stays dark
+    assert not run(shade, 0, 1000) > 400
+
+
+def test_flock():
+    """It makes every time exactly, and leaves nothing of it behind."""
+    from ledbox.dark import Flock
+    from ledbox.scenes import levels
+
+    flock = Flock()
+    for hour, minute in ((8, 8), (11, 11), (23, 59), (0, 0)):
+        for _ in range(200):
+            flock.step(False)
+        face = font.render_time(hour, minute)
+        flock.aim(face)
+        for _ in range(100):
+            flock.step(True, 256, 0, 0)
+        light = bytearray(154)
+        flock.draw(light)
+        assert levels(light) == bytearray(7 if c >> y & 1 else 0 for y in range(7) for c in face), (hour, minute)
+        face = font.render_time(hour, minute + 1)  # and the minute turning over
+        flock.aim(face)
+        for _ in range(100):
+            flock.step(True, 256, 0, 9000)
+        light = bytearray(154)
+        flock.draw(light, 256, 0, 9000)
+        assert [v > 3 for v in levels(light)] == [bool(c >> y & 1) for y in range(7) for c in face]
+    lit = 0
+    for i in range(5000):  # played with at random, it never gets lost
+        flock.step(i % 700 > 600, random.randint(0, 256), random.choice((0, 0, 256)), 9000)
+        light = bytearray(154)
+        flock.draw(light)
+        lit += any(light)
+    assert lit > 4000, lit
+    for _ in range(400):
+        flock.step(False)
+    assert all(-1024 < m[0] < 6656 and -1024 < m[1] < 2816 for m in flock.motes)
+
+
+async def test_dark():
+    def shown(box):
+        clock = modes.clock_face(box)
+        want = [sum(1 << (x + 2) for x in range(22) if clock[x] >> y & 1) for y in range(7)]
+        return [box.hw.rows[17 + y] >> 2 << 2 for y in range(7)] == want
+
+    async def check(box):
+        box.hw.dark = 8000
+        box.pick("dark")
+        await asyncio.sleep_ms(1200)
+        rows = box.hw.rows
+        assert box.current == "dark" and any(rows[1:]) and not shown(box)
+        assert not rows[0] >> 2 and not rows[7] & 3  # no day either
+        level = box.hw.level
+        box.hw.dark = 40000  # a hand, which would dim the box if it were the room
+        await asyncio.sleep_ms(3600)
+        assert shown(box) and rows[0] >> 2 and box.hw.level == level
+        box.hw.dark = 8000
+        await asyncio.sleep_ms(1500)
+        assert not shown(box) and not rows[0] >> 2
+        await press(box, 1)  # the button does the same
+        await asyncio.sleep_ms(3600)
+        assert shown(box) and box.pinned == "dark"
+        box.pick("clock")
+        await asyncio.sleep_ms(400)
+        assert rows[0] >> 2 and box.modes["dark"].reading(box) == 8000
+
+    await running(new_box(), check)
+
+
+async def test_dark_takes_turns():
+    settings.DARK_SECONDS, seconds = 0, settings.DARK_SECONDS  # which means 12
+    try:
+        box = new_box()
+        box.pinned = None
+        start = time.ticks_ms()
+        await box.modes["dark"].show(box)
+        assert 13_000 < time.ticks_diff(time.ticks_ms(), start) < 15_000
+        assert not any(r >> 2 for r in box.hw.rows)
+    finally:
+        settings.DARK_SECONDS = seconds
 
 
 def test_occasions():
