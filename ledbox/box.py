@@ -137,7 +137,7 @@ class Box:
             raise ValueError("expected an object")
         for key in c:
             if key not in ("say", "times", "beep", "message", "mode", "brightness",
-                           "timer", "news", "weather", "time", "story"):
+                           "timer", "news", "weather", "time", "story", "brain"):
                 raise ValueError("unknown command: %s" % key)
         if "mode" in c and c["mode"] != AUTO and c["mode"] not in self.modes:
             raise ValueError("unknown mode")
@@ -147,6 +147,8 @@ class Box:
             raise ValueError("timer is 1 to 99 minutes")
         if "story" in c and not isinstance(c["story"], str):
             raise ValueError("story is the opening words")
+        if "brain" in c and not isinstance(c["brain"], bool):
+            raise ValueError("brain is true or false")
 
         if "news" in c:
             self.news = [(str(s), str(t)) for s, t in c["news"]][:50]
@@ -167,6 +169,10 @@ class Box:
         if "story" in c:  # opening words, or "" for the box to choose
             self.modes["story"].tell(c["story"][:200] or None)
             self.pick("story")
+        if "brain" in c:  # watch the storyteller think, or go back to reading
+            self.modes["story"].look(c["brain"])
+            if self.pinned != "story":
+                self.pick("story")
         if "mode" in c:
             self.pick(None if c["mode"] == AUTO else c["mode"])
         if c.get("say"):
@@ -181,6 +187,7 @@ class Box:
             "showing": self.current,
             "message": self.message,
             "brightness": self.brightness,
+            "brain": self.modes["story"].looking,
             "headlines": len(self.news),
             "weather": self.weather is not None,
             "modes": [AUTO] + [m.name for m in MODES],

@@ -75,7 +75,9 @@ def speed(pixels):
 
 
 def story():
-    return box.modes["story"].text
+    tale = box.modes["story"]
+    nearly = ["%s (%d%%)" % (word, round(chance * 100)) for word, chance in tale.rivals]
+    return json.dumps({"text": tale.text, "looking": tale.looking, "word": tale.word, "nearly": nearly})
 
 
 asyncio.create_task(box.run(draw(hw.rows)))

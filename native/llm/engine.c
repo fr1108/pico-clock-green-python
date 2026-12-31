@@ -51,6 +51,12 @@ static uint32_t rng;
 static const char *text;
 static size_t text_len;
 
+static float neurons[HIDDEN];
+static float odds[VOCAB];  // the chance each token had of being picked
+static int chose;  // whether the latest token was a choice at all
+static struct { int token; float chance; } rivals[LLM_RIVALS];
+static struct { int active, first, begun, token, pos; float chance; } aside;
+
 // The file: "LLM1", seven sizes, the embedding, the final norm, then for each layer
 // its two norms and seven matrices, then the vocabulary. A matrix is a float scale
 // per row followed by its int8 weights.
@@ -246,6 +252,7 @@ static void feed_forward(int n) {
     for (int i = 0; i < HIDDEN; i++) {
         a[i] *= b[i] / (1 + expf(-a[i]));
     }
+    memcpy(neurons, a, sizeof neurons);
     multiply(in, l->w2, a, DIM, HIDDEN);
     for (int i = 0; i < DIM; i++) {
         x[i] += in[i];
@@ -271,15 +278,19 @@ static int likeliest(const float *v) {
     return best;
 }
 
+static void work_out_odds(void) {
+    for (int i = 0; i < VOCAB; i++) {
+        odds[i] = heat > 0 ? scores[i] / heat : scores[i];
+    }
+    softmax(odds, VOCAB);
+}
+
 static int pick(void) {
     if (heat <= 0) {
         return likeliest(scores);
     }
     static float p[VOCAB];
-    for (int i = 0; i < VOCAB; i++) {
-        p[i] = scores[i] / heat;
-    }
-    softmax(p, VOCAB);
+    memcpy(p, odds, sizeof p);
     // Pick from the likeliest tokens that together cover TOP_P. A low `goal` is met by
     // the first few, so there is rarely much searching to do.
     float goal = chance() * TOP_P, sum = 0;
@@ -353,11 +364,51 @@ void llm_start(const char *s, size_t len, float temperature, uint32_t seed) {
     token = BOS;
     pos = phase = 0;
     text_len = 0;
+    chose = aside.active = 0;
+    memset(neurons, 0, sizeof neurons);
+}
+
+static int is_letter(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '\'';
+}
+
+static void set_text(int id) {
+    text = pieces + piece_at[id];
+    text_len = piece_at[id + 1] - piece_at[id];
+}
+
+// One token of a word that wasn't chosen. It uses the cache beyond the real story,
+// which the story writes over when it gets there.
+static int step_aside(void) {
+    int next = aside.first;
+    if (next >= 0) {
+        aside.first = -1;
+    } else {
+        work_out_odds();
+        next = likeliest(odds);
+        pos++;
+        char c = pieces[piece_at[next]];
+        if ((aside.begun && !is_letter(c)) || next < FIRST_BYTE || pos >= CONTEXT - 1) {
+            aside.active = 0;
+            token = aside.token;
+            pos = aside.pos;
+            return LLM_END;
+        }
+        aside.chance *= odds[next];
+    }
+    set_text(next);
+    char last = text[text_len - 1];
+    aside.begun |= last > ' ';
+    token = next;
+    return LLM_TEXT;
 }
 
 int llm_step(void) {
     if (ended) {
         return LLM_END;
+    }
+    if (aside.active && aside.first >= 0) {
+        return step_aside();
     }
     if (phase == 0) {
         for (int i = 0; i < DIM; i++) {
@@ -378,21 +429,25 @@ int llm_step(void) {
     phase = 0;
 
     int next;
-    if (pos < prompt_len) {
-        next = prompt[pos];
-    } else {
+    chose = aside.active || pos >= prompt_len;
+    if (chose) {
         float out[DIM];
         normalise(out, x, norm_out);
         multiply(scores, emb, out, VOCAB, DIM);
+        if (aside.active) {
+            return step_aside();
+        }
+        work_out_odds();
         next = pick();
+    } else {
+        next = prompt[pos];
     }
     pos++;
     ended = next == BOS || next == EOS || pos == CONTEXT;
     if (ended) {
         return LLM_END;
     }
-    text = pieces + piece_at[next];
-    text_len = piece_at[next + 1] - piece_at[next];
+    set_text(next);
     if (token == BOS && text_len && *text == ' ') {
         text++;
         text_len--;
@@ -408,6 +463,59 @@ const char *llm_text(size_t *len) {
 
 int llm_position(void) {
     return pos;
+}
+
+void llm_scan(uint8_t *columns, int n) {
+    // Firing means standing out from the rest of the layer. About one in six do.
+    float sum = 0;
+    for (int i = 0; i < HIDDEN; i++) {
+        sum += neurons[i] * neurons[i];
+    }
+    float usual = sqrtf(sum / HIDDEN);
+    for (int c = 0; c < n; c++) {
+        columns[c] = 0;
+        for (int y = 0; y < 7 && c * 7 + y < HIDDEN; y++) {
+            columns[c] |= (fabsf(neurons[c * 7 + y]) > usual) << y;
+        }
+    }
+}
+
+int llm_rivals(float least) {
+    int n = 0;
+    while (chose && !ended && !aside.active && n < LLM_RIVALS) {
+        int best = -1;
+        for (int i = FIRST_BYTE; i < VOCAB; i++) {
+            int taken = i == token;
+            for (int j = 0; j < n; j++) {
+                taken |= i == rivals[j].token;
+            }
+            if (!taken && odds[i] >= least && (best < 0 || odds[i] > odds[best])) {
+                best = i;
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        rivals[n].token = best;
+        rivals[n++].chance = odds[best];
+    }
+    return n;
+}
+
+void llm_consider(int n) {
+    if (ended || aside.active || phase) {
+        return;
+    }
+    aside.active = 1;
+    aside.begun = 0;
+    aside.token = token;
+    aside.pos = pos;
+    aside.first = rivals[n].token;
+    aside.chance = rivals[n].chance;
+}
+
+float llm_chance(void) {
+    return aside.chance;
 }
 
 const float *llm_scores(void) {

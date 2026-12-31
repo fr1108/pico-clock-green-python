@@ -31,6 +31,7 @@ input[type=range]{width:100%;height:44px;accent-color:#260d07}
 :focus-visible{outline:3px solid #1265d8;outline-offset:2px}
 small{font-size:14px}
 dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}dt{font-weight:700}dd{margin:0}
+#mind{margin-top:12px;font-weight:700;min-height:3em}
 #page{min-height:9em;margin:12px 0 4px;white-space:pre-line}
 #out{min-height:1.5em;font-weight:700}
 </style></head><body>
@@ -44,7 +45,8 @@ dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}d
 <div id="floor"><main>
 <section id="tale"><h2><label for="opening">Start a story</label></h2>
 <textarea id="opening" rows="1" maxlength="200">One day, a robot named Finlay</textarea>
-<div class="row"><button id="tell">Tell this story</button><button id="any">Make one up</button></div>
+<div class="row"><button id="tell">Tell this story</button><button id="any">Make one up</button><button id="look">Watch it think</button></div>
+<p id="mind" hidden></p>
 <p id="page" aria-label="The story so far"></p>
 <small id="pace"></small></section>
 <section><h2><label for="text">Send a message</label></h2>
@@ -59,9 +61,10 @@ dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}d
 <input type="range" id="room" min="0" max="100" value="25"><small>On auto brightness, the box dims itself as the room gets darker.</small></section>
 <section><h2><label for="heat">Warm the room: <span id="degrees"></span></label></h2>
 <input type="range" id="heat" min="10" max="32" value="21"><small>The warmer the room, the wilder the next story. In the dark, stories begin at night.</small></section>
+<section><h2>Watching it think</h2><p>Each dot becomes one of the model's neurons, lit when it fires, for each of its five layers in turn. Words it nearly chose are crossed out, and the word it chose flashes. It slows down where it is least sure.</p></section>
 <section><h2>Buttons on the box</h2><dl>
 <dt>Top</dt><dd>Next mode. Hold to go back to rotating.</dd>
-<dt>Middle</dt><dd>New story, skip a headline, or start and pause the timer. Hold to reset the timer.</dd>
+<dt>Middle</dt><dd>Watch the storyteller think, skip a headline, or start and pause the timer. Hold for a new story, or to reset the timer.</dd>
 <dt>Bottom</dt><dd>Brightness, or timer length before it starts. Holding it does something else.</dd></dl></section>
 <section><h2>What's real here</h2><p>The headlines and the weather are a sample saved on <span id="when"></span>. On the box they refresh every 15 minutes. The stories are written live in this page by the same 264,000-number model and code that the box runs, though your device is much faster than the box. Nothing is sent anywhere. The case is only a sketch. The letters, layout and button behaviour come from the box's own code.</p></section>
 </main></div>
@@ -132,6 +135,7 @@ $('say').onclick=()=>send({say:$('text').value},'Sent');
 $('beep').onclick=()=>send({say:$('text').value,beep:true},'Sent');
 $('tell').onclick=()=>send({story:$('opening').value});
 $('any').onclick=()=>send({story:''});
+$('look').onclick=()=>send({brain:$('look').ariaPressed!=='true'});
 $('heat').oninput=()=>$('degrees').textContent=$('heat').value+'°C';$('heat').oninput();
 $('keep').onclick=()=>send({message:$('text').value},'Saved. It will come round after the news.');
 $('room').oninput=()=>{const d=1-$('room').value/125;$('wall').style.background=`rgb(${240*d},${105*d},${75*d})`;$('wall').style.color=d<.62?'#ffe3d8':''};
@@ -149,6 +153,8 @@ try{
     const t=performance.now(),r=llm.step();busy+=performance.now()-t;
     if(r!==1)return r;
     tokens++;return new TextDecoder().decode(bytes().slice(llm.text(),llm.text()+llm.length()))};
+  globalThis.llmScan=(n,i)=>bytes()[llm.scan(n)+i];
+  globalThis.llmRivals=llm.rivals;globalThis.llmConsider=llm.consider;globalThis.llmChance=llm.chance;
   const mp=await loadMicroPython({url:new URL('micropython.wasm',document.baseURI).href,heapsize:2e6});
   mp.FS.mkdir('/ledbox');
   for(const [name,text] of Object.entries(files))mp.FS.writeFile('/'+name,text);
@@ -160,7 +166,10 @@ try{
   const speed=mp.globals.get('sim').speed;
   $('speed').oninput=()=>{$('pixels').textContent=$('speed').value;speed(+$('speed').value)};$('speed').oninput();
   send({story:''});
-  setInterval(()=>{const s=story();if($('page').textContent!==s)$('page').textContent=s;if(tokens)$('pace').textContent=`${tokens} word pieces written so far. Your device took ${Math.max(1,Math.round(busy))} ms to think of them.`},200);
+  setInterval(()=>{const {text,looking,word,nearly}=JSON.parse(story()),put=(id,t)=>{if($(id).textContent!==t)$(id).textContent=t};
+    put('page',text);$('look').ariaPressed=looking;$('look').className=looking?'on':'';$('mind').hidden=!looking;
+    put('mind',word?`It chose “${word}”`+(nearly.length?`, and nearly said ${nearly.join(', ')}.`:'. Nothing else came close.'):'');
+    if(tokens)$('pace').textContent=`${tokens} word pieces written so far. Your device took ${Math.max(1,Math.round(busy))} ms to think of them.`},200);
   setInterval(()=>show(JSON.parse(command('{}'))),500);
 }catch(e){$('out').textContent="The mockup couldn't start: "+e.message;console.error(e)}
 </script></body></html>

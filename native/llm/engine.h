@@ -21,5 +21,24 @@ const char *llm_text(size_t *len);
 // How many tokens of this story have been read or written, including the prompt.
 int llm_position(void);
 
+// Looking inside
+
+// Which neurons are firing in the layer that just ran, one bit each, 7 to a byte so that
+// each byte is a column of the display. There are 172, so 24 bytes show nearly all.
+void llm_scan(uint8_t *columns, int n);
+
+// The word pieces that came closest to being chosen instead of the latest one, likeliest
+// first, leaving out any below `least`. Call straight after LLM_TEXT. Returns how many
+// there are, up to LLM_RIVALS; none if the piece came from the prompt.
+#define LLM_RIVALS 3
+int llm_rivals(float least);
+
+// Follow rival `n` to the end of its word: llm_step then returns that word's pieces, and
+// LLM_END when it is done, after which the real story carries on as if nothing happened.
+void llm_consider(int n);
+
+// How likely the word being considered was, as far as it has got.
+float llm_chance(void);
+
 // The next-token scores behind the latest text, for tests.
 const float *llm_scores(void);

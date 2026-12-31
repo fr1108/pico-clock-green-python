@@ -13,3 +13,19 @@ def step():
     if new == 2:
         return False
     return new.encode()
+
+
+def scan(columns):
+    return bytes(int(js.llmScan(columns, i)) for i in range(columns))
+
+
+def rivals(least):
+    return int(js.llmRivals(least))
+
+
+def consider(n):
+    js.llmConsider(n)
+
+
+def chance():
+    return js.llmChance()

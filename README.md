@@ -47,10 +47,15 @@ the way, so remove those first.
 - `{"story": "One day, a robot named Finlay"}` starts one with your words.
 - The Move light flickers with each new piece of a word.
 
+Press the middle button during a story to look inside the model. Each dot is one of its
+neurons, lit when it fires: 154 of the 172 in each layer, for each of the five layers in
+turn. When a word settles, the words it nearly chose are shown crossed out, and the one it
+chose flashes. "Nearly" means it had at least a 5% chance. Press again to go back to reading.
+
 | | |
 | --- | --- |
 | Model | [stories260K](https://huggingface.co/karpathy/tinyllamas) by Andrej Karpathy (MIT), 264,128 weights, trained on [TinyStories](https://huggingface.co/datasets/roneneldan/TinyStories) |
-| Size | 280 KB of flash at 8 bits a weight, and about 190 KB of RAM |
+| Size | 280 KB of flash at 8 bits a weight, and about 195 KB of RAM |
 | Work | 1.6 to 2.2 million instructions per word piece, averaged over two stories in an emulator |
 | Speed | **Not measured on a real Pico.** Estimated at 25 to 50 word pieces a second; scrolling needs 1 or 2 |
 
@@ -62,7 +67,7 @@ the way, so remove those first.
 | Button | Press | Hold |
 | --- | --- | --- |
 | Top | Next mode | Back to rotating |
-| Middle | New story; skip a headline; start or pause the timer | Reset the timer |
+| Middle | Watch the story being thought up; skip a headline; start or pause the timer | New story; reset the timer |
 | Bottom | Brightness; timer length before it starts | A surprise |
 
 ## Send it things
@@ -79,6 +84,7 @@ curl http://ledbox.local/api -H 'Content-Type: application/json' -d '{"say": "Di
 | `"message": "text"` | Keeps it in the rotation |
 | `"mode": "news"` | Stays on `clock`, `news`, `weather`, `message`, `story` or `timer`; `auto` rotates |
 | `"timer": 10` | Starts a timer, in minutes |
+| `"brain": true` | Watches the storyteller think; `false` goes back to the story |
 | `"story": "words"` | Starts a story with those words, or `""` for any |
 | `"brightness": 2` | 0 to 3, or `auto` |
 
