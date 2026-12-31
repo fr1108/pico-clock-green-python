@@ -30,6 +30,9 @@ class Box:
         self._alerts = []
         self._alerting = False
         self._task = None
+        self.problem = None  # the last thing that went wrong on screen
+        self.update_text = "Updates come over Wi-Fi"
+        self.update_asked = False
         self._load()
 
     # Saved state
@@ -125,7 +128,8 @@ class Box:
             except asyncio.CancelledError:
                 pass
             except Exception as e:
-                print("Display error:", repr(e))
+                self.problem = repr(e)
+                print("Display error:", self.problem)
                 await asyncio.sleep(1)
             await asyncio.sleep_ms(20)
 
@@ -137,7 +141,7 @@ class Box:
             raise ValueError("expected an object")
         for key in c:
             if key not in ("say", "times", "beep", "message", "mode", "brightness",
-                           "timer", "news", "weather", "time", "story", "brain"):
+                           "timer", "news", "weather", "time", "story", "brain", "update"):
                 raise ValueError("unknown command: %s" % key)
         if "mode" in c and c["mode"] != AUTO and c["mode"] not in self.modes:
             raise ValueError("unknown mode")
@@ -150,6 +154,8 @@ class Box:
         if "brain" in c and not isinstance(c["brain"], bool):
             raise ValueError("brain is true or false")
 
+        if c.get("update"):  # look for a new version now
+            self.update_asked = True
         if "news" in c:
             self.news = [(str(s), str(t)) for s, t in c["news"]][:50]
         if "weather" in c:
@@ -190,6 +196,7 @@ class Box:
             "brain": self.modes["story"].looking,
             "headlines": len(self.news),
             "weather": self.weather is not None,
+            "update": self.update_text,
             "modes": [AUTO] + [m.name for m in MODES],
         }
 

@@ -12,6 +12,11 @@ board=${2:-RPI_PICO2}
 build=/tmp/ledbox-build-$board
 mkdir -p "$here/../out"
 
+# Lets the box tell this firmware's own code from an update; see launcher.py.
+tree=$(git -C "$here/.." rev-parse HEAD:ledbox)
+[ -z "$(git -C "$here/.." status --porcelain -- ledbox)" ] || tree=
+printf 'FIRMWARE = "%s"\nTREE = "%s"\n' "$(date -u +%Y%m%d%H%M%S)" "$tree" > "$here/ledbox_build.py"
+
 make -C "$mp/mpy-cross" -j4
 # The SDK would download and build picotool just to write the UF2; MicroPython has its
 # own script for that.

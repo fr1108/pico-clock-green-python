@@ -18,21 +18,26 @@ def quote(s):
     )
 
 
-async def _get(url, on_chunk):
-    """GET `url`, passing the body to on_chunk until it returns True."""
+class NotFound(OSError):
+    pass
+
+
+async def _get(url, on_chunk, context, headers):
+    """GET `url`, passing the body to on_chunk until it returns True. Without an SSL `context`
+    the site's identity isn't checked."""
     for _ in range(4):
         scheme, rest = url.split("://", 1)
         host, _, path = rest.partition("/")
         name, _, port = host.partition(":")
         tls = scheme == "https"
         reader, writer = await asyncio.open_connection(
-            name, int(port) if port else (443 if tls else 80), ssl=tls
+            name, int(port) if port else (443 if tls else 80), ssl=(context or True) if tls else None
         )
         try:
             # HTTP/1.0 so that the reply is never chunked.
             writer.write(
-                "GET /%s HTTP/1.0\r\nHost: %s\r\nUser-Agent: ledbox\r\nConnection: close\r\n\r\n"
-                % (path, host)
+                "GET /%s HTTP/1.0\r\nHost: %s\r\nUser-Agent: ledbox\r\n%sConnection: close\r\n\r\n"
+                % (path, host, headers)
             )
             await writer.drain()
             status = int((await reader.readline()).split()[1])
@@ -45,7 +50,11 @@ async def _get(url, on_chunk):
                     location = line[9:].decode().strip()
             if status in (301, 302, 303, 307, 308) and location:
                 url = location if "://" in location else "%s://%s%s" % (scheme, host, location)
+                if context and not url.startswith("https://"):
+                    raise OSError("insecure redirect from " + host)
                 continue
+            if status == 404:
+                raise NotFound(host)
             if status != 200:
                 raise OSError("HTTP %d from %s" % (status, host))
             while True:
@@ -58,12 +67,12 @@ async def _get(url, on_chunk):
     raise OSError("too many redirects")
 
 
-async def get(url, on_chunk):
+async def get(url, on_chunk, context=None, headers=""):
     gc.collect()  # a TLS connection needs a big block of memory
-    await asyncio.wait_for(_get(url, on_chunk), 30)
+    await asyncio.wait_for(_get(url, on_chunk, context, headers), 30)
 
 
-async def get_json(url):
+async def get_json(url, context=None):
     body = bytearray()
 
     def add(chunk):
@@ -71,7 +80,7 @@ async def get_json(url):
         if len(body) > MAX_JSON:
             raise ValueError("reply too big")
 
-    await get(url, add)
+    await get(url, add, context)
     return json.loads(body)
 
 
@@ -143,10 +152,12 @@ async def run(box):
     import network
 
     from . import web
+    from .update import Updater
 
     network.hostname(box.settings.HOSTNAME)
     jobs = [fetch_weather, fetch_time, fetch_news]
     due = [time.ticks_ms()] * len(jobs)
+    updater = Updater(box) if box.settings.UPDATE_REPO else None
     served = False
     while True:
         if not wlan.isconnected():
@@ -154,12 +165,11 @@ async def run(box):
                 box.alert("Can't join Wi-Fi: " + box.settings.WIFI_NAME)
                 await asyncio.sleep(60)
                 continue
-            address = wlan.ifconfig()[0]
-            print("Connected:", address)
-            if not served:
-                await web.serve(box)
-                served = True
-                box.alert("Open http://%s.local or http://%s" % (box.settings.HOSTNAME, address))
+            print("Connected:", wlan.ifconfig()[0])
+        if not served:  # after a soft restart, the Wi-Fi is already connected
+            await web.serve(box)
+            served = True
+            box.alert("Open http://%s.local or http://%s" % (box.settings.HOSTNAME, wlan.ifconfig()[0]))
         for i, job in enumerate(jobs):
             if time.ticks_diff(time.ticks_ms(), due[i]) >= 0:
                 try:
@@ -169,4 +179,6 @@ async def run(box):
                     print("Fetch error:", job.__name__, repr(e))
                     wait = 60
                 due[i] = time.ticks_add(time.ticks_ms(), wait * 1000)
+        if updater:
+            await updater.poll()
         await asyncio.sleep(5)
