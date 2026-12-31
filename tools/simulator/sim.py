@@ -31,6 +31,31 @@ class Hardware:
     def brightness(self, level):
         js.setLevel(level)
 
+    def stream(self, words):
+        if hasattr(js, "stream"):  # the page works out what eyes and cameras see
+            js.stream(*words)
+        else:
+            self._blend(words)
+
+    def steady(self):
+        if hasattr(js, "stream"):
+            js.stream()
+
+    def _blend(self, words):
+        """Put what an eye would see in `rows`."""
+        for row in range(1, 8):
+            total = [0] * 24
+            for i in range(2 * (row - 1), len(words), 14):
+                ticks = (words[i + 1] >> 7 & 0xFFF) + 2
+                for x in range(24):
+                    if words[i] >> x & 1:
+                        total[x] += ticks
+            most = max(1, max(total))
+            for bit in range(3):
+                self.rows[row + 8 * bit] = sum(
+                    1 << x for x in range(24) if total[x] * 6 // most >> bit & 1
+                )
+
     def darkness(self):
         return int(js.darkness())
 

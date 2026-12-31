@@ -10,10 +10,11 @@ import json
 import os
 import random
 import time
+from array import array
 
 from fake import FakeHardware
 from ledbox import box as box_module
-from ledbox import eggs, feeds, font, modes, net, settings, web
+from ledbox import eggs, feeds, font, ghost, modes, net, settings, web
 
 box_module.STATE_FILE = "/tmp/ledbox-test-state.json"
 try:
@@ -429,6 +430,82 @@ async def test_dark_takes_turns():
         settings.DARK_SECONDS = seconds
 
 
+def unweave(words):
+    """What each of the 4 pictures lights, for how long: a dictionary for each. And how long they last."""
+    pictures, times = [], []
+    for start in range(0, len(words), len(words) // 4):
+        lit, ticks = {}, 0
+        for i in range(start, start + len(words) // 4, 2):
+            dots, how = words[i], words[i + 1]
+            row = (how & 1) + (how >> 1 & 2) + (how >> 4 & 4) - 1
+            on = (how >> 7 & 0xFFF) + 2
+            ticks += 169 + on + (how >> 19)
+            for x in range(32):
+                if dots >> x & 1:
+                    lit[(x - 2, row)] = lit.get((x - 2, row), 0) + on
+        pictures.append(lit)
+        times.append(ticks)
+    return pictures, times
+
+
+def test_ghost_is_hidden_from_eyes():
+    words = array("I", [0] * ghost.LENGTH)
+    columns = ghost.haunt(0)
+    glow = bytearray([i % 32 for i in range(154)])
+    for power in box_module.BRIGHTNESS:
+        ghost.weave(words, glow, columns, power)
+        pictures, times = unweave(words)
+        assert min(times) == max(times)
+        assert abs(15_000_000 / sum(times) - 120.5) < 0.2  # slower than this could be seen
+        assert pictures[0] == pictures[1] and pictures[2] == pictures[3]
+        # Every dot is in one picture or the other, for a time that depends only on the glow
+        seen = {}
+        for lit, inside in ((pictures[0], 1), (pictures[2], 0)):
+            for (x, y), ticks in lit.items():
+                assert 0 <= x < 22 and columns[x] >> y & 1 == inside
+                assert seen.setdefault(glow[y * 22 + x], ticks) == ticks
+        assert len(seen) == 31 and seen[31] >= seen[16] >= seen[8] >= seen[1]
+        assert abs(seen[31] - 3410 * power) <= 10
+
+
+def test_ghost_words():
+    assert ghost.split("look closer") == ["look", "closer"]
+    assert ghost.split(" I am  here ") == ["I", "am", "here"]
+    assert "".join(ghost.split("incomprehensibilities WWWWWWWWWW")) == "incomprehensibilitiesWWWWWWWWWW"
+    assert ghost.split("") == []
+    for lot in ghost.split("the quick brown fox jumps over 13 lazy dogs, \u00a35 each WWWWWWWWWWW"):
+        assert len(ghost.write(lot)) <= 22, lot
+    for creature in ghost.CREATURES:
+        for t in range(0, 30000, 100):
+            assert len(creature(t)) == 22 and any(creature(t))
+    for t in range(0, 200000, 997):
+        assert 10 <= min(ghost.glow(t)) and max(ghost.glow(t)) <= ghost.TOP
+
+
+async def test_ghost():
+    async def check(box):
+        box.command({"ghost": " boo "})
+        await asyncio.sleep_ms(400)
+        assert box.current == "ghost" and box.hw.streaming and box.status()["ghost"] == "boo"
+        assert len(box.hw.streams) > 3
+        await press(box, 1)  # on to the word
+        await asyncio.sleep_ms(100)
+        inside = unweave(box.hw.streams[-1])[0][0]
+        want = ghost.still(ghost.write("boo"))(0)
+        assert sorted(inside) == [(x, y) for x in range(22) for y in range(7) if want[x] >> y & 1]
+        box.alert("hi")  # anything else gets the ordinary display back
+        await asyncio.sleep_ms(200)
+        assert not box.hw.streaming and any(r >> 2 for r in box.hw.rows)
+        box.pick("clock")
+        await asyncio.sleep_ms(300)
+        assert not box.hw.streaming
+        assert box_module.Box(FakeHardware(), settings).secret == "boo"  # it's saved
+        box.command({"ghost": ""})
+        assert box.secret == ""
+
+    await running(new_box(), check)
+
+
 def test_occasions():
     assert eggs.occasion((2026, 12, 31, 23, 59, 49, 3, 365)) is None
     assert eggs.find(eggs.occasion((2026, 12, 31, 23, 59, 50, 3, 365))) is eggs.countdown
@@ -499,7 +576,7 @@ async def test_every_mode_draws():
 def test_bad_commands():
     box = new_box()
     for bad in ([], {"nope": 1}, {"mode": "x"}, {"brightness": 9}, {"timer": 0}, {"timer": "5"},
-                {"say": "x", "times": "y"}):
+                {"say": "x", "times": "y"}, {"ghost": 5}):
         try:
             box.command(bad)
         except ValueError:

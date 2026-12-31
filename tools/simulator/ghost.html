@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>The ghost layer</title>
+<meta name="claude:search" content="A playable mockup of a hidden-message LED clock. A black LED box glows softly green on a shelf in a dark red room, and nothing can be read on it. Dragging a drawn phone over it reveals words, ghosts and the time on the phone's screen, as a camera with a fast shutter would. The visitor can type words to hide, change the shutter and switch to slow motion. Also an invisible ink light, camera-only message and rolling shutter simulator.">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Figtree:wght@400;700&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#2b0b12;color:#fbeee6;color-scheme:dark;font:17px/1.5 Figtree,Arial,sans-serif;overflow-x:clip}
+#stage{position:relative;height:clamp(430px,66vh,620px);overflow:hidden;background:#4a1420;user-select:none;-webkit-user-select:none}
+#halo{position:absolute;inset:0;background:radial-gradient(ellipse 58% 62% at 50% 52%,#3c5a34cc,#4a142000)}
+#shelf{position:absolute;inset:auto 0 0;top:72%;background:linear-gradient(#a4603a 0 12px,#6d3a22 12px 30px,#350e17 30px)}
+#led{position:absolute;left:50%;top:72%;width:min(78%,760px);transform:translate(-50%,-100%)}
+h1{position:absolute;left:max(16px,3vw);top:20px;margin:0;font:400 clamp(30px,4.6vw,46px)/1.05 "Young Serif",Georgia,serif}
+#phone{position:absolute;left:0;top:0;width:min(66%,600px);aspect-ratio:2.05;background:#101114;border:2px solid #6b6e76;border-radius:34px;padding:10px 12px;box-shadow:14px 18px 0 #1b060b99;touch-action:none;cursor:grab}
+#phone:active{cursor:grabbing}
+#phone canvas{display:block;width:100%;height:100%;border-radius:23px}
+#rec{position:absolute;left:28px;top:20px;font-size:14px;font-weight:700;background:#000a;padding:2px 10px;border-radius:6px}
+#rec::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff4b3e;margin-right:7px}
+#bar{background:#f2c14e;color:#2b0b12}
+#bar>div,main{max-width:1240px;margin:auto;padding:16px max(16px,3vw)}
+#bar>div{display:flex;flex-wrap:wrap;gap:14px 26px;align-items:end}
+label,.set{font-weight:700;font-size:15px}
+form{display:flex;gap:8px;align-items:end;flex:1 1 250px}form label{flex:1}
+input[type=text]{display:block;width:100%;font:16px Figtree,Arial,sans-serif;height:46px;padding:0 12px;border:2px solid #2b0b12;border-radius:6px;background:#fff8e6;color:#2b0b12}
+input[type=range]{display:block;width:150px;height:46px;accent-color:#2b0b12;margin:0}
+button{font:700 16px Figtree,Arial,sans-serif;min-height:46px;padding:4px 16px;border:2px solid #2b0b12;border-radius:6px;background:#f2c14e;color:#2b0b12;cursor:pointer}
+button[aria-pressed=true],form button{background:#2b0b12;color:#fbeee6}
+.set{display:flex;gap:0}.set button:first-child{border-radius:6px 0 0 6px}.set button:last-child{border-radius:0 6px 6px 0}
+#say{flex:1 1 100%;margin:0}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+main{padding-block:36px 60px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:28px 46px}
+h2{font:400 23px/1.2 "Young Serif",Georgia,serif;margin:0 0 6px}main p{margin:0;max-width:62ch;color:#ecd3c8}
+@media(max-width:600px){#led{width:92%}#phone{width:84%;border-radius:26px}#phone canvas{border-radius:16px}#stage{height:430px}}
+</style></head><body>
+<div id="stage"><div id="halo"></div><div id="shelf"></div><canvas id="led" role="img" aria-label="The clock as eyes see it: a plain green glow"></canvas>
+<h1>The ghost layer</h1>
+<div id="phone" tabindex="0" role="application" aria-label="A phone filming. Drag it, or use the arrow keys."><canvas id="screen"></canvas><span id="rec">Video</span></div></div>
+<div id="bar"><div>
+<form id="hide"><label>Words to hide<input type="text" id="words" maxlength="60" value="I see you"></label><button>Hide them</button></form>
+<div class="set" role="group" aria-label="Camera mode"><button id="video" aria-pressed="true">Video</button><button id="slow" aria-pressed="false">Slow motion</button></div>
+<label>Shutter <span id="speed"></span><input type="range" id="shutter" min="0" max="6" step="1" value="5"></label>
+<label>Distance<input type="range" id="far" min="1" max="2.4" step=".05" value="1.4"></label>
+<p id="say" role="status">Starting the clock…</p></div></div>
+<main>
+<section><h2>What eyes see</h2><p>The clock swaps between two pictures 120 times a second. One lights only the hidden shape, the other only what’s around it. Every dot gets the same light either way, so they add up to a plain glow.</p></section>
+<section><h2>What a phone sees</h2><p>A fast shutter catches one picture at a time. The shape comes and goes, bright on dark and then dark on bright. With a slow shutter, both land in the same shot and it’s gone. Up close it breaks into stripes, because a phone reads its picture from top to bottom, so step back.</p></section>
+<section><h2>What’s real here</h2><p>The clock’s own code runs in this page and draws every flash. The camera is a model: 30 or 240 shots a second, read from top to bottom in 6 or 4 thousandths of a second. Slow motion is shown a few shots a second. Real phones will differ.</p></section>
+</main>
+<script type="module">
+const $=id=>document.getElementById(id),stage=$('stage'),led=$('led'),screen=$('screen'),phone=$('phone');
+const SHUTTERS=[30,60,125,250,500,1000,2000],W=22,H=7,US=1/15;  // microseconds in a tick
+let words=null,rows=null,total=0,at=null,drag=null,mode='video',power=1,shot=-1,seen=new Float32Array(154),eye=new Float32Array(154),mp;
+// Turn the clock's list of rows into when each row is lit, and which dots
+globalThis.stream=(...w)=>{
+  if(!w.length){words=rows=null;eye.fill(0);return}
+  words=w;rows=Array.from({length:H},()=>[]);total=0;let most=0;
+  for(let i=0;i<w.length;i+=2){
+    const how=w[i+1]>>>0,y=(how&1)+(how>>>1&2)+(how>>>4&4)-1,on=(how>>>7&0xfff)+2,off=how>>>19;
+    rows[y].push([total+164*US,total+(164+on)*US,w[i]>>>2]);total+=(169+on+off)*US;
+  }
+  expose(eye,()=>0,total);
+};
+// How much light each dot sends in `long` microseconds from when(row), against the most it could
+function expose(out,when,long){
+  out.fill(0);
+  for(let y=0;y<H;y++){
+    const a=((when(y)%total)+total)%total,b=a+long;
+    for(const [s,e,dots] of rows[y])for(let k=0;k*total+s<b;k++){
+      const lit=Math.min(b,k*total+e)-Math.max(a,k*total+s);
+      if(lit>0)for(let x=0;x<W;x++)if(dots>>>x&1)out[y*W+x]+=lit;
+    }
+  }
+  const full=long*.0548*power;
+  for(let i=0;i<154;i++)out[i]/=full;
+}
+function clock(g,w,light){
+  const h=w/2.79,p=w*.0352,X=w*.175,Y=w*.074,r=w*.022;
+  g.globalAlpha=1;g.fillStyle='#3a3336';g.beginPath();g.roundRect(0,0,w,h,r);g.fill();
+  g.fillStyle='#0b0a0b';g.beginPath();g.roundRect(w*.006,w*.006,w*.988,h-w*.012,r*.8);g.fill();
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const v=Math.min(1,light[y*W+x]*.62),cx=X+x*p,cy=Y+y*p;
+    g.globalAlpha=1;g.fillStyle='#161a16';g.fillRect(cx+p*.08,cy+p*.08,p*.84,p*.84);
+    if(v>.004){const a=Math.pow(v,.6);
+      g.globalAlpha=a*.16;g.fillStyle='#3cff6a';g.fillRect(cx-p*.3,cy-p*.3,p*1.6,p*1.6);
+      g.globalAlpha=a;g.fillStyle='#37e35c';g.fillRect(cx+p*.08,cy+p*.08,p*.84,p*.84);
+      g.globalAlpha=a*a*.6;g.fillStyle='#d2ffce';g.fillRect(cx+p*.24,cy+p*.24,p*.52,p*.52)}
+  }
+  g.globalAlpha=1;
+}
+function fit(c,w,h){const d=devicePixelRatio,a=Math.round(w*d),b=Math.round(h*d);if(c.width!==a||c.height!==b){c.width=a;c.height=b}const g=c.getContext('2d');g.setTransform(d,0,0,d,0,0);return g}
+function place(x,y){const s=stage.getBoundingClientRect();
+  at=[Math.max(-phone.offsetWidth*.4,Math.min(s.width-phone.offsetWidth*.5,x)),Math.max(0,Math.min(s.height-phone.offsetHeight*.6,y))];
+  phone.style.transform=`translate(${at[0]}px,${at[1]}px)`}
+function frame(now){
+  const w=led.clientWidth,h=w/2.79,s=stage.getBoundingClientRect();
+  led.style.height=h+'px';
+  if(!at)place(s.width*.5-w*.22,s.height*.72-h*.5-phone.offsetHeight*.5);
+  const g=fit(led,w,h);clock(g,w,eye);
+  // The phone's screen shows what's behind it
+  const c=screen.getBoundingClientRect(),l=led.getBoundingClientRect(),v=fit(screen,screen.clientWidth,screen.clientHeight),dx=c.width/2+(l.left-c.left-c.width/2)/$('far').value,dy=c.height/2+(l.top-c.top-c.height/2)/$('far').value;
+  const T=1e6/SHUTTERS[+$('shutter').value],z=1/$('far').value,fps=mode==='slow'?240:30,read=mode==='slow'?4000:6000;
+  // Slow motion: jump 81 shots at a time. It's odd, so a shape and its opposite take turns, as they do in the real thing
+  const n=mode==='slow'?Math.floor(now/340)*81:Math.floor(now*fps/1000);
+  if(rows&&n!==shot){shot=n;
+    expose(seen,y=>n*1e6/fps+read*Math.max(0,Math.min(1,(dy+w*z*(.074+.0352*(y+.5)))/c.height)),T)}
+  v.fillStyle='#260a10';v.fillRect(0,0,c.width,c.height);
+  v.fillStyle='#6b3b24';v.fillRect(0,dy+h*z,c.width,30*z);v.fillStyle='#1c070c';v.fillRect(0,dy+(h+30)*z,c.width,c.height);
+  v.save();v.translate(dx,dy);v.scale(z,z);clock(v,w,rows?seen:eye);v.restore();
+  requestAnimationFrame(frame);
+}
+function tell(){
+  const s=SHUTTERS[+$('shutter').value];$('speed').textContent='1/'+s;
+  const t=s<200?'Too slow a shutter. Both pictures land in every shot, so the phone sees what you see.':
+    s<400?'Just fast enough. The hidden shapes show, but faintly.':
+    'Move the phone over the clock. The hidden things come one after another.';
+  if(mp&&$('say').textContent!==t)$('say').textContent=t;
+}
+$('shutter').oninput=tell;
+for(const m of ['video','slow'])$(m).onclick=()=>{mode=m;$('video').ariaPressed=m==='video';$('slow').ariaPressed=m==='slow';$('rec').textContent=m==='slow'?'Slow motion':'Video'};
+phone.onpointerdown=e=>{phone.setPointerCapture(e.pointerId);drag=[e.clientX-at[0],e.clientY-at[1]]};
+phone.onpointermove=e=>{if(drag)place(e.clientX-drag[0],e.clientY-drag[1])};
+phone.onpointerup=phone.onpointercancel=()=>drag=null;
+phone.onkeydown=e=>{const d={ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]}[e.key];if(d){e.preventDefault();place(at[0]+d[0],at[1]+d[1])}};
+addEventListener('resize',()=>at=null);
+$('hide').onsubmit=e=>{e.preventDefault();if(mp)mp.globals.get('sim').command(JSON.stringify({ghost:$('words').value}))};
+globalThis.drawRows=()=>{};globalThis.setLevel=l=>power=l;
+globalThis.utcOffset=()=>-60*new Date().getTimezoneOffset();
+globalThis.isPressed=()=>false;globalThis.temperature=()=>21;globalThis.buzzer=()=>{};globalThis.darkness=()=>20000;
+tell();requestAnimationFrame(frame);
+try{
+  const [{loadMicroPython},files]=await Promise.all([import('./micropython.mjs'),fetch('firmware.json').then(r=>{if(!r.ok)throw Error('firmware '+r.status);return r.json()})]);
+  const m=await loadMicroPython({url:new URL('micropython.wasm',document.baseURI).href,heapsize:2e6});
+  m.FS.mkdir('/ledbox');
+  for(const [name,text] of Object.entries(files))m.FS.writeFile('/'+name,text);
+  m.runPython('import sys\nsys.path.insert(0,"/")\nimport sim');
+  const s=JSON.parse(m.globals.get('sim').command('{"ghost":"I see you"}'));if(s.error)throw Error(s.error);
+  mp=m;tell();
+}catch(e){$('say').textContent='The mockup couldn’t start: '+e.message;console.error(e)}
+</script></body></html>

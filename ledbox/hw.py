@@ -1,4 +1,4 @@
-"""Everything that touches the Pico-Clock-Green's pins. Nothing else imports `machine`.
+"""Everything that touches the Pico-Clock-Green's pins, along with stream.py.
 
 The LEDs are a multiplexed 8-row matrix: two SM16106 shift registers hold one row
 of 32 columns and an SM5166P picks which row is lit. A hard timer interrupt sends
@@ -7,6 +7,8 @@ fetching data. Brightness is PWM on the drivers' output-enable pin.
 
 Each LED has 8 levels. The picture is sent as three planes, one per bit of the level, and
 in every 7 passes the planes are lit 1, 2 and 4 times. All 7 take 11.2 ms, too fast to see.
+
+`stream` takes over from all of that, for the ghost mode. See stream.py.
 """
 import sys
 import time
@@ -79,22 +81,59 @@ def _next_row(timer):
 
 class Hardware:
     def __init__(self):
-        for pin in (SDI, CLK, LE, A0, A1, A2):
-            Pin(pin, Pin.OUT, value=0)
-        self._oe = PWM(Pin(OE), freq=PWM_HZ, duty_u16=65535)  # active low: dark
+        self._level = 0
+        self._stream = None
         self._buzzer = Pin(BUZZER, Pin.OUT, value=0)
         self._buttons = [Pin(p, Pin.IN, Pin.PULL_UP) for p in BUTTONS]
         self._light = ADC(LIGHT_SENSOR)
         self._i2c = SoftI2C(scl=Pin(SCL), sda=Pin(SDA), freq=100_000)
 
         self.rows = _rows
+        self._start_rows()
+
+    def _start_rows(self):
+        self._oe = PWM(Pin(OE), freq=PWM_HZ, duty_u16=65535)  # active low: dark
+        for pin in (SDI, CLK, LE, A0, A1, A2):
+            Pin(pin, Pin.OUT, value=0)
         self._timer = Timer(
             period=ROW_US, tick_hz=1_000_000, mode=Timer.PERIODIC, callback=_next_row, hard=True
         )
+        self.brightness(self._level)
+
+    def stream(self, words):
+        """Show a list of rows from ghost.weave instead of `rows`, until steady() is called.
+
+        The list before stays in use for up to 10 ms, so take turns with two of them.
+        """
+        if self._stream:
+            self._stream.swap(words)
+            return
+        from .stream import Stream
+
+        self._timer.deinit()
+        self._oe.duty_u16(65535)
+        try:
+            self._stream = Stream(CLK, SDI, A0, words)
+        except Exception:
+            self._start_rows()
+            raise
+        finally:  # the row pins either side of it went to the PIO too
+            for button in self._buttons:
+                button.init(Pin.IN, Pin.PULL_UP)
+
+    def steady(self):
+        """Go back to showing `rows`."""
+        if self._stream:
+            Pin(OE, Pin.OUT, value=1)  # dark first, or it could stop on a lit row
+            self._stream.stop()
+            self._stream = None
+            self._start_rows()
 
     def brightness(self, level):
-        """0 (off) to 1 (full)."""
-        self._oe.duty_u16(65535 - int(65535 * level))
+        """0 (off) to 1 (full). A stream sets its own."""
+        self._level = level
+        if not self._stream:
+            self._oe.duty_u16(65535 - int(65535 * level))
 
     def darkness(self):
         """Light sensor, 0 to 65535. Higher is darker."""

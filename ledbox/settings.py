@@ -12,6 +12,7 @@ ROTATION = ("clock", "art", "weather", "dark", "news", "art", "message", "story"
 CLOCK_SECONDS = 15
 ART_SECONDS = 30  # each picture, including the time at both ends
 DARK_SECONDS = 60  # longer if someone is playing with it
+GHOST_WORDS = "I see you"  # hidden for cameras to find, until you send it some of your own
 HEADLINES_PER_TURN = 3
 STORY_SECONDS = 60  # per turn; it stops at the end of a sentence
 HOUR_24 = True
