@@ -1,0 +1,300 @@
+"""Run with the Unix build of MicroPython, from the top folder:
+
+    micropython tests/test_update.py
+
+A pretend GitHub serves files, and the "resets" start the launcher again as the Pico would.
+"""
+import sys
+
+sys.path[:0] = [".", "tests"]
+import asyncio
+import binascii
+import hashlib
+import json
+import os
+import time
+
+ROOT = "/tmp/ledbox-test-updates"
+
+
+class Reset(BaseException):
+    pass
+
+
+class Machine:
+    class Timer:
+        ONE_SHOT = 0
+        live = 0
+
+        def __init__(self, **kw):
+            assert kw["hard"] and kw["period"] == launcher.TRIAL_MS
+            Machine.Timer.live += 1
+
+        def deinit(self):
+            Machine.Timer.live -= 1
+
+    @staticmethod
+    def reset():
+        raise Reset
+
+
+sys.modules["machine"] = Machine
+import launcher
+from fake import FakeHardware
+from ledbox import box as box_module
+from ledbox import net, settings, update
+
+box_module.STATE_FILE = ROOT + "/state.json"
+launcher.FOLDER = ROOT + "/updates"
+launcher.STATE = ROOT + "/updates.json"
+launcher.FIRMWARE = "one"
+launcher.TREE = "built-in"
+update._secure = lambda: "context"
+
+
+def sha(data):
+    return binascii.hexlify(hashlib.sha1(b"blob %d\0" % len(data) + data).digest()).decode()
+
+
+class GitHub:
+    def __init__(self):
+        self.folder = None
+        self.fail_after = 999
+        self.damage = False
+
+    def publish(self, version, **files):
+        self.folder = {n + ".py": t.encode() for n, t in files.items()}
+        for name in update.NEEDED:
+            self.folder.setdefault(name, b"")
+        self.version = version
+
+    async def get(self, url, on_chunk, context=None, headers=""):
+        assert context == "context" and url.startswith("https://api.github.com/")
+        if "/trees/" in url:
+            if self.folder is None:
+                raise net.NotFound()
+            tree = [{"path": n, "type": "blob", "size": len(d), "sha": sha(d)}
+                    for n, d in self.folder.items()]
+            on_chunk(json.dumps({"sha": self.version, "tree": tree}).encode())
+            return
+        self.fail_after -= 1
+        if self.fail_after < 0:
+            raise OSError("connection lost")
+        data = [d for d in self.folder.values() if sha(d) == url.split("/")[-1]][0]
+        for i in range(0, len(data), 7):
+            on_chunk(data[i:i + 7] if not self.damage else b"?" * len(data[i:i + 7]))
+
+
+def setup():
+    for folder in ("/updates/a/ledbox", "/updates/b/ledbox", "/updates/a", "/updates/b", "/updates", ""):
+        try:
+            for f in os.listdir(ROOT + folder):
+                try:
+                    os.remove(ROOT + folder + "/" + f)
+                except OSError:
+                    pass
+            os.rmdir(ROOT + folder)
+        except OSError:
+            pass
+    os.mkdir(ROOT)
+    launcher.FIRMWARE = "one"
+    launcher.TREE = "built-in"
+    launcher._timer = None
+    Machine.Timer.live = 0
+    hub = GitHub()
+    net.get = hub.get
+    return hub
+
+
+def boot():
+    """Start up: (what the launcher picked, a box, its updater)"""
+    Machine.Timer.live = 0  # a reset stops timers
+    launcher._timer = None
+    picked = launcher.choose()
+    box = box_module.Box(FakeHardware(), settings)
+    return picked, box, update.Updater(box)
+
+
+async def poll(updater, soaked=False, asked=False):
+    """Check now. Returns whether the box restarted."""
+    updater.due = time.ticks_ms()
+    if soaked:
+        updater.started = time.ticks_add(time.ticks_ms(), -update.SOAK_MS)
+    if asked:
+        updater.box.command({"update": True})
+    try:
+        await updater.poll()
+    except Reset:
+        return True
+    return False
+
+
+async def installed(hub, version, **files):
+    """A box that has been through one successful update."""
+    _, box, up = boot()
+    assert not await poll(up)
+    hub.publish(version, **files)
+    assert await poll(up)
+    picked, box, up = boot()
+    assert picked[1] and Machine.Timer.live == 1
+    assert not await poll(up, soaked=True)
+    assert Machine.Timer.live == 0 and box.update_text == "Up to date", box.update_text
+
+
+async def test_whole_update():
+    hub = setup()
+    await installed(hub, "v1", box="print('new')" * 50)
+    with open(ROOT + "/updates/a/ledbox/box.py", "rb") as f:
+        assert f.read() == hub.folder["box.py"]
+    assert launcher.load()["current"] == ["a", "v1"]
+    picked, box, up = boot()
+    assert picked == ("a", False)
+    assert not await poll(up) and box.update_text == "Up to date"
+    hub.publish("v2")
+    assert await poll(up)
+    assert boot()[0] == ("b", True)
+    assert os.listdir(ROOT + "/updates/b/ledbox") and launcher.load()["current"] == ["a", "v1"]
+
+
+async def test_old_code_on_github_is_not_installed():
+    hub = setup()
+    hub.publish("older")
+    _, box, up = boot()
+    for _ in range(2):
+        assert not await poll(up) and box.update_text.startswith("Waiting for the next change")
+    assert await poll(up, asked=True)  # unless someone asks
+
+
+async def test_never_connecting_goes_back():
+    hub = setup()
+    await installed(hub, "v1")
+    _, _, up = boot()
+    hub.publish("v2")
+    assert await poll(up)
+    for _ in range(launcher.TRIES):
+        assert boot()[0] == ("b", True)
+    picked, box, up = boot()
+    assert picked == ("a", False)
+    assert not await poll(up) and "didn't work here" in box.update_text
+    hub.publish("v3")
+    assert await poll(up)
+    assert boot()[0] == ("b", True)
+
+
+async def test_display_error_goes_back():
+    hub = setup()
+    _, _, up = boot()
+    await poll(up)
+    hub.publish("v1")
+    assert await poll(up)
+    _, box, up = boot()
+    assert not await poll(up)  # too soon to say
+    assert launcher.load().get("trial")
+    box.problem = "NameError()"
+    assert await poll(up)
+    assert boot()[0] == (None, False)
+
+
+async def test_failed_downloads_change_nothing_and_are_retried():
+    hub = setup()
+    _, box, up = boot()
+    await poll(up)
+    hub.publish("v1", box="x" * 40)
+    hub.fail_after = 2
+    assert not await poll(up) and "connection lost" in box.update_text
+    hub.fail_after = 999
+    hub.damage = True
+    assert not await poll(up) and "damaged" in box.update_text, box.update_text
+    assert boot()[0] == (None, False)
+    hub.damage = False
+    assert await poll(up)
+
+
+async def test_version_that_could_never_update_again_is_refused():
+    hub = setup()
+    _, box, up = boot()
+    assert not await poll(up) and box.update_text == "Nothing to install on GitHub yet"
+    hub.publish("v1")
+    del hub.folder["update.py"]
+    assert not await poll(up) and "can't be installed" in box.update_text
+    assert boot()[0] == (None, False)
+
+
+async def test_new_firmware_starts_afresh():
+    hub = setup()
+    await installed(hub, "v1")
+    launcher.FIRMWARE = "two"
+    picked, box, up = boot()
+    assert picked == (None, False)
+    assert not await poll(up) and box.update_text.startswith("Waiting")
+
+
+async def test_going_back_to_the_built_in_code():
+    hub = setup()
+    await installed(hub, "v1")
+    _, _, up = boot()
+    hub.publish("built-in")
+    assert await poll(up)
+    assert boot()[0] == (None, False)
+
+
+def test_damaged_state():
+    setup()
+    for text in ("", "{", "[]", '{"firmware": "one", "trial": 5}'):
+        with open(launcher.STATE, "w") as f:
+            f.write(text)
+        try:
+            assert launcher.choose() == (None, False)
+        except TypeError:
+            pass  # run() carries on with the built-in code
+    ran = []
+    start = sys.modules["ledbox.start"] = type("start", (), {"run": lambda: ran.append(1)})
+    sys.modules["ledbox"].start = start
+    launcher.run()
+    assert ran
+
+
+def test_crash_on_trial_goes_back():
+    setup()
+
+    def crash():
+        raise MemoryError
+
+    start = sys.modules["ledbox.start"] = type("start", (), {"run": crash})
+    sys.modules["ledbox"].start = start
+    launcher.save({"firmware": "one", "trial": ["a", "v1", 0]})
+    path = list(sys.path)
+    try:
+        launcher.run()
+        assert False
+    except Reset:
+        pass
+    assert sys.path[0] == launcher.FOLDER + "/a"
+    sys.path[:] = path
+    assert launcher.load()["bad"] == "v1" and launcher.choose() == (None, False)
+
+
+def test_certificates_load():
+    from ledbox import certs
+    import ssl
+
+    assert len(certs.ROOTS) == 5
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    for root in certs.ROOTS:
+        context.load_verify_locations(cadata=root)
+
+
+failed = 0
+for name, test in sorted(globals().items()):
+    if name.startswith("test_"):
+        try:
+            result = test()
+            if hasattr(result, "send"):
+                asyncio.run(result)
+            print("ok  ", name)
+        except Exception as e:
+            failed += 1
+            print("FAIL", name)
+            sys.print_exception(e)
+        asyncio.new_event_loop()
+sys.exit(1 if failed else 0)

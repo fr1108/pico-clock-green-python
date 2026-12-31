@@ -26,6 +26,7 @@ button.on{background:#6f6;color:#000}#out{min-height:1.5em}
 <h2>Pictures</h2><div id="pictures"></div>
 <h2>Timer (minutes)</h2><div id="timers"></div>
 <h2>Brightness</h2><div id="levels"></div>
+<h2>Updates</h2><p id="version"></p><button id="update">Check now</button>
 <p id="out" role="status"></p>
 <script>
 const $=id=>document.getElementById(id);
@@ -48,11 +49,13 @@ function draw(s){
   row('modes',s.modes,'mode',s.mode);
   row('pictures',s.pictures,'art',s.picture);
   row('timers',[1,3,5,10,15,25,45,60],'timer');
+  $('version').textContent=s.update;
   row('levels',['auto',0,1,2,3],'brightness',s.brightness);
 }
 $('say').onclick=()=>api({say:$('text').value});
 $('beep').onclick=()=>api({say:$('text').value,beep:true});
 $('keep').onclick=()=>api({message:$('text').value});
+$('update').onclick=()=>api({update:true}).then(()=>setTimeout(api,15000));
 api().then(s=>{if(s)$('text').value=s.message});
 </script>
 """
