@@ -12,7 +12,38 @@ import path
 import radio_probe
 
 t = p.t
-live.time = p.path.time
+
+
+class Clock(p.Clock):
+    """As test_path.py's, for a loop that only waits 2 ms: a beacon every 102 ms, and an answer to each packet."""
+
+    due = 0
+
+    def sleep_ms(self, ms):
+        p.Clock.now += ms
+        if t.chip.listening and p.Clock.now >= Clock.due:
+            Clock.due = p.Clock.now + 102
+            t.chip.beacon()
+
+
+live.time = Clock()
+sent = []
+
+
+class Udp:
+    def sendto(self, data, to):
+        sent.append(to)
+        c = t.chip
+        if c.listening and Clock.answers:
+            noted = p.struct.unpack_from("<I", c.memory, 0x1008)[0]
+            p.struct.pack_into("<BbBBI", c.memory, 0x1070 + 8 * (noted % 64), 0, -57 + random.randint(-1, 1), 48, 0x94, p.Clock.now * 1000 & 0xFFFFFFFF)
+            p.struct.pack_into("<I", c.memory, 0x1008, noted + 1)
+            c.notes = noted + 1
+
+
+Clock.answers = False
+udp = p.socket.socket
+p.socket.socket = lambda *a: Udp() if a == (0, 0) else udp(*a)
 live.time.localtime = lambda: (2026, 12, 31, 18, p.Clock.now // 60000 % 60, 0, 3, 365)
 p.W.scan, p.W.isconnected = p.scan, lambda self: True
 p.Chip.silent = False
@@ -38,8 +69,8 @@ p.shown.clear()
 
 class Asks(p.Server):
     def __init__(self):
-        self.asks = [b"GET /readings HTTP/1.1\r\n", b"GET /config.py HTTP/1.1\r\n", b"GET /here?x=1.25&y=3.4 HTTP/1.1\r\n", b"GET /here?x=no HTTP/1.1\r\n"]
-        self.wait = 100
+        self.asks = [b"GET /readings HTTP/1.1\r\n", b"GET /config.py HTTP/1.1\r\n", b"GET /stream HTTP/1.1\r\n", b"GET /here?x=1.25&y=3.4 HTTP/1.1\r\n", b"GET /here?x=no HTTP/1.1\r\n"]
+        self.wait = 3000
 
     def accept(self):
         self.wait -= 1
@@ -49,6 +80,15 @@ class Asks(p.Server):
 
 
 p.Server = Asks
+
+
+def write(self, data):
+    self.got += bytes(data)
+    return len(data)
+
+
+p.Client.write = write
+p.Client.setsockopt = lambda self, *a: None
 
 
 def go(work, name):
@@ -69,10 +109,10 @@ def sometimes(self):
 
 
 p.Chip.beacon, p.Chip.effect = sometimes, 3
-log = go(lambda: live.run(minutes=20), "live.log")
+log = go(lambda: live.run(minutes=12), "live.log")
 print(log)
 noticed = int(log.split("RESULT: ")[1].split()[0])
-assert 9 <= noticed <= 14, noticed
+assert 5 <= noticed <= 9, noticed
 answer = p.served[0][1].split(b"\r\n\r\n")[1]
 answer = json.loads(answer)
 assert b"Allow-Origin: *" in p.served[0][1] and [l["id"] for l in answer["lines"]] == ["main"] and len(answer["lines"][0]["readings"]) == 40 and b"404" in p.served[1][1]
@@ -102,17 +142,27 @@ def both(self):
 
 
 p.Chip.notes, p.Chip.beacon = 0, both
+Clock.answers = True
 sock = p.socket.socket
 p.socket.socket = lambda *a: Raw() if a == (0, 3, 1) else sock(*a)
 with open("devices.csv", "w") as f:
     f.write("Speaker,02:00:00:00:00:09,10.0.0.9\n")
-log = go(lambda: live.run(minutes=3), "live.log")
+log = go(lambda: live.run(minutes=1), "live.log")
 print(log)
+stream = next(got for ask, got in p.served if b"/stream" in ask).split(b"\r\n\r\n")[1].decode().split("\n")
+kinds = [sum(line[:1] == k for line in stream) for k in "mbs"]
+print("streamed", kinds)
+assert kinds[0] > 4000 and kinds[1] > 400 and kinds[2] > 400 and all(-67 <= int(line.split(",")[1]) <= -47 for line in stream if line)
 answer = json.loads(p.served[0][1].split(b"\r\n\r\n")[1])
 assert [l["id"] for l in answer["lines"]] == ["main", "spk"] and "Second line: Speaker" in log and " 0 pings" in log
-assert len(pings) > 800
+assert len(pings) > 400
 assert all(-67 <= v <= -61 for _, v in answer["lines"][1]["readings"])
 os.remove("devices.csv")
+log = go(live.rates, "rates.log")
+print(log)
+assert "RESULT: 200 a second" in log
+Clock.answers = False
+assert "RESULT: 0 a second" in go(live.rates, "rates.log")
 p.Chip.beacon = sometimes
 p.Chip.silent = True
 assert "STOPPED: nothing from" in go(lambda: live.run(minutes=2), "live.log")

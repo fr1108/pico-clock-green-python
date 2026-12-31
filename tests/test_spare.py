@@ -12,7 +12,19 @@ import live
 import spare
 
 t = p.t
-spare.time = live.time = p.path.time
+
+
+class Clock(p.Clock):
+    due = 0
+
+    def sleep_ms(self, ms):
+        p.Clock.now += ms
+        if t.chip.listening and p.Clock.now >= Clock.due:
+            Clock.due = p.Clock.now + 102
+            t.chip.beacon()
+
+
+spare.time = live.time = Clock()
 p.W.scan, p.W.isconnected = p.scan, lambda self: True
 p.Chip.silent = False
 os.chdir(t.FOLDER)
@@ -50,7 +62,7 @@ p.Chip.notes, p.Chip.beacon = 0, both
 
 class Asks(p.Server):
     def __init__(self):
-        self.asks, self.wait = [b"GET /readings HTTP/1.1\r\n"], 100
+        self.asks, self.wait = [b"GET /readings HTTP/1.1\r\n", b"GET /stream HTTP/1.1\r\n"], 1500
 
     def accept(self):
         self.wait -= 1
@@ -60,6 +72,15 @@ class Asks(p.Server):
 
 
 p.Server = Asks
+
+
+def write(self, data):
+    self.got += bytes(data)
+    return len(data)
+
+
+p.Client.write = write
+p.Client.setsockopt = lambda self, *a: None
 with open("devices.csv", "w") as f:
     f.write("Speaker,02:00:00:00:00:09,10.0.0.9\n")
 
@@ -73,12 +94,13 @@ def go(turns):
     assert len(t.resets) == before + 1 and not t.chip.listening
 
 
-go(400)
+go(15000)
 answer = json.loads(p.served[0][1].split(b"\r\n\r\n")[1])
 assert [l["id"] for l in answer["lines"]] == ["pico", "spkpico"] and all(len(l["readings"]) == 40 for l in answer["lines"])
+assert p.served[1][1].split(b"\r\n\r\n")[1].startswith(b"#pico,spkpico\nb")
 assert len(lights) > 30 and lights[-1] == 0 and "boot.py" in os.listdir()
 button[0] = True
-go(400)
+go(15000)
 assert "boot.py" not in os.listdir()
 button[0] = False
 p.Chip.beacon = lambda self: None

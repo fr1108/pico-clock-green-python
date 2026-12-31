@@ -8,6 +8,10 @@ normal. http://<the box's address>/readings has the last few seconds of beacons,
 
     {"lines": [{"id": "main", "readings": [[ms, dBm], ...]}, ...], "chance": 0.83, "crossings": 4}
 
+/stream first says which lines it's for, as #main,spk. Then it sends every reading as it comes, as m1234,-57: which
+kind it is, ms, dBm. b is a beacon, s the speaker, and m the Wi-Fi box's acknowledgement of a small packet that
+this sends to nobody `rate` times a second, because ten beacons a second are too few to react quickly.
+
 If devices.csv is there too (see listen.py), its first device makes a second line, "spk". A speaker sends no
 beacons, so the box pings it a few times a second and measures its answers' acknowledgements. Only the first
 line sets off the ripple. The page can also send /here?x=1.2&y=3.4 to note where someone says they are.
@@ -15,6 +19,10 @@ line sets off the ripple. The page can also send /here?x=1.2&y=3.4 to note where
 It can say that someone is moving near a line. It can't say who, or where along it. live.log has each
 crossing it noticed, and live.csv the state every two seconds: s, then the spread, quiet spread, chance and
 strength of each line.
+
+    live.rates()
+
+finds how many readings a second it can manage. It takes a minute and needs nobody. rates.log has the result.
 
     live.lights()
 
@@ -36,7 +44,8 @@ WINDOW, NEED = 4000, 20  # ms, and the fewest beacons in that time
 QUIET = 1.7  # the spread in a quiet room, until it has learnt better
 SPEAKER_QUIET, SPEAKER_NEED = 2.3, 12
 BLOCK_ACK, SPEED = 0x94, 48  # what a speaker answers each ping with, always at 24 Mbit/s
-ASK = 125  # ms between pings
+ASK = 100  # ms between pings
+SEND = 30  # ms between parts of the stream
 MIDDLE, SOFT = 1.3, 0.15  # how many times the quiet spread is an even chance, and how sharply that changes
 ON, OFF = 0.9, 0.4  # a crossing starts above one chance and is over below the other
 KEEP = 64  # readings
@@ -148,34 +157,102 @@ def _listen(probe, *devices):
     return listen.Listener(probe.radio, network.WLAN(network.STA_IF), devices)
 
 
-def _answer(server, lines, crossings):
-    """Answer the page if it's asking. Returns where it says someone is, if it does."""
-    try:
-        client = server.accept()[0]
-    except OSError:
-        return  # nobody's asking
-    try:
-        client.settimeout(0.3)
-        asked = client.recv(400).split(b" ")[1]
-        spot = None
-        if asked.startswith(b"/here?x="):
-            spot = [float(v) for v in asked[8:].split(b"&y=")]
-            text = "{}"
-        elif asked == b"/readings":
-            text = '{"lines":[%s],"chance":%.2f,"crossings":%d}' % (",".join(line.recent() for line in lines), lines[0].chance, crossings)
-        else:
-            client.write(b"HTTP/1.0 404 Not Found\r\n\r\n")
+class Page:
+    """Answers where-am-i.html, and keeps a stream of readings going to it."""
+
+    def __init__(self, lines):
+        import socket
+
+        self.names = "#%s\n" % ",".join(line.name for line in lines)
+        self.server = server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("0.0.0.0", 80))
+        server.listen(2)
+        server.settimeout(0)
+        self.watching = None
+        self.parts, self.sent = [], time.ticks_ms()
+
+    def send(self):
+        """Pass on what's new, every SEND ms. If the page has stopped reading, let it go: it'll ask again."""
+        now = time.ticks_ms()
+        if not self.parts or time.ticks_diff(now, self.sent) < SEND:
             return
-        client.write(b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\n\r\n")
-        client.write(text.encode())
-        return spot
-    except (OSError, IndexError, ValueError):
-        pass  # they can ask again
-    finally:
-        client.close()
+        self.sent = now
+        data = "".join(self.parts).encode()
+        self.parts.clear()
+        if self.watching:
+            try:
+                if self.watching.write(data) == len(data):
+                    return
+            except OSError:
+                pass
+            self.watching.close()
+            self.watching = None
+
+    def answer(self, lines, crossings):
+        """Answer if it's asking. Returns where it says someone is, if it does."""
+        try:
+            client = self.server.accept()[0]
+        except OSError:
+            return  # nobody's asking
+        try:
+            client.settimeout(0.1)
+            asked = client.recv(400).split(b" ")[1]
+            spot, text = None, ""
+            if asked.startswith(b"/here?x="):
+                spot = [float(v) for v in asked[8:].split(b"&y=")]
+            elif asked == b"/readings":
+                text = '{"lines":[%s],"chance":%.2f,"crossings":%d}' % (",".join(line.recent() for line in lines), lines[0].chance, crossings)
+            elif asked != b"/stream":
+                client.write(b"HTTP/1.0 404 Not Found\r\n\r\n")
+                return
+            client.write(b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n\r\n")
+            if asked == b"/stream":
+                client.setsockopt(6, 1, 1)  # send each part at once, rather than saving up
+                client.write(self.names.encode())
+                client.settimeout(0)
+                if self.watching:
+                    self.watching.close()
+                self.watching, client = client, None
+            else:
+                client.write(text.encode())
+            return spot
+        except (OSError, IndexError, ValueError):
+            pass  # they can ask again
+        finally:
+            if client:
+                client.close()
+
+    def close(self):
+        if self.watching:
+            self.watching.close()
+        self.server.close()
 
 
-def run(minutes=60, lights=True):
+class Nudge:
+    """Small packets to nobody, for the Wi-Fi box to acknowledge."""
+
+    def __init__(self, rate):
+        import network
+        import socket
+
+        self.to = socket.getaddrinfo(network.WLAN(network.STA_IF).ifconfig()[2], 9)[0][-1]
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.gap = 1000 // rate
+        self.next = self.sent = self.busy = 0
+
+    def __call__(self, elapsed):
+        if elapsed < self.next:
+            return
+        self.next = max(self.next + self.gap, elapsed)  # never a burst: they'd share one answer
+        try:
+            self.sock.sendto(b"ledbox", self.to)
+            self.sent += 1
+        except OSError:
+            self.busy += 1
+
+
+def run(minutes=60, lights=True, rate=100):
     """With lights=False it notes crossings without showing them."""
     from ledbox import display
     from ledbox.font import render_time
@@ -192,15 +269,12 @@ def run(minutes=60, lights=True):
         line = Path()
         lines = [line] + [Path("spk", SPEAKER_QUIET, SPEAKER_NEED) for _ in speaker]
         raw = socket.socket(socket.AF_INET, 3, 1) if speaker else None
-        asked = busy = lost = 0
-        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server.bind(("0.0.0.0", 80))
-        server.listen(2)
-        server.settimeout(0)
+        asked = busy = lost = acks = 0
+        page, nudge = Page(lines), Nudge(rate)
+        slowest = 0
         probe.log("joined %s. Showing crossings: %s. Second line: %s" % (box[0], lights, speaker[0][0] if speaker else "none"))
         crossings, crossing, rippling = 0, False, None
-        began = last = time.ticks_ms()
+        last = time.ticks_ms()
         elapsed = heard = wrote = 0  # ms
         shown = under = None
         listener.on(1)
@@ -208,8 +282,11 @@ def run(minutes=60, lights=True):
             while elapsed < minutes * 60000 and not any(hw.pressed(b) for b in range(3)):
                 probe.feed()
                 now = time.ticks_ms()
-                elapsed += time.ticks_diff(now, last)
+                took = time.ticks_diff(now, last)
+                slowest = max(slowest, took)
+                elapsed += took
                 last = now
+                nudge(elapsed)
                 if speaker and elapsed >= asked * ASK:
                     asked = elapsed // ASK + 1
                     try:
@@ -223,8 +300,14 @@ def run(minutes=60, lights=True):
                     if who == 0 and kind == path.BEACON:
                         line.add(now, level)
                         heard = elapsed
-                    elif who == 1 and kind == BLOCK_ACK and speed == SPEED:
-                        lines[1].add(now, level)
+                        page.parts.append("b%d,%d\n" % (now, level))
+                    elif kind == BLOCK_ACK and speed == SPEED:
+                        if who == 1:
+                            lines[1].add(now, level)
+                        else:
+                            acks += 1
+                        page.parts.append("%s%d,%d\n" % ("s" if who else "m", now, level))
+                page.send()
                 if elapsed - heard > 15000:
                     raise Stop("nothing from the Wi-Fi box for 15 seconds")
                 clock = time.localtime()[3:5]
@@ -249,18 +332,67 @@ def run(minutes=60, lights=True):
                     wrote = elapsed
                     out.write("%d%s\n" % (elapsed // 1000, "".join(",%.2f,%.2f,%.2f,%.1f" % (l.spread or 0, l.quiet, l.chance, l.mean) for l in lines)))
                     gc.collect()
-                spot = _answer(server, lines, crossings)
+                spot = page.answer(lines, crossings)
                 if spot:
                     probe.log("%d s: here %.2f,%.2f" % (elapsed // 1000, spot[0], spot[1]))
-                time.sleep_ms(20)
+                time.sleep_ms(2)
         finally:
             listener.on(0)
             listener.senders(0)
-            server.close()
+            page.close()
+        probe.log("%d of %d packets acknowledged, %d not sent. Slowest turn: %d ms" % (acks, nudge.sent, nudge.busy, slowest))
         probe.log("%d notes missed, %d pings not sent. Readings: %s" % (lost, busy, ", ".join("%s %d" % (l.name, l.n) for l in lines)))
         probe.log("RESULT: %d crossings in %d minutes" % (crossings, elapsed // 60000))
 
     _go("live.log", "live.csv", job)
+
+
+def rates(steps=(20, 50, 100, 150, 200), seconds=10):
+    def job(probe, out, box):
+        listener = _listen(probe, box)
+        listener.on(1)
+        best = 0
+        try:
+            for rate in steps:
+                nudge, since = Nudge(rate), Since()
+                got = lost = slowest = gap = 0
+                total = squares = 0
+                previous = None
+                listener.notes()
+                gc.collect()
+                start = last = time.ticks_ms()
+                while True:
+                    probe.feed()
+                    now = time.ticks_ms()
+                    slowest = max(slowest, time.ticks_diff(now, last))
+                    last = now
+                    if time.ticks_diff(now, start) >= 1000 * seconds:
+                        break
+                    nudge(time.ticks_diff(now, start))
+                    notes, missed = listener.notes()
+                    lost += missed
+                    for _, level, speed, kind, at in notes:
+                        at = since(at)
+                        if kind == BLOCK_ACK and speed == SPEED:
+                            got += 1
+                            if previous is not None:
+                                gap = max(gap, at - previous[0])
+                                total += 1
+                                squares += (level - previous[1]) ** 2
+                            previous = at, level
+                            out.write("%d,%d,%d\n" % (rate, at, level))
+                    time.sleep_ms(2)
+                good = got >= 0.8 * rate * seconds and not lost and nudge.busy < nudge.sent // 50
+                if good:
+                    best = rate
+                probe.log("%d a second: sent %d, %d busy; %d readings, %d notes missed; longest gap %d ms, slowest turn %d ms; one reading differs from the next by %.1f dB: %s" % (
+                    rate, nudge.sent, nudge.busy, got, lost, gap, slowest, (squares / max(1, total)) ** 0.5, "good" if good else "not enough"))
+        finally:
+            listener.on(0)
+            listener.senders(0)
+        probe.log("RESULT: %d a second" % best)
+
+    _go("rates.log", "rates.csv", job)
 
 
 def compare(a, b):

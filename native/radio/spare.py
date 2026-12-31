@@ -9,9 +9,9 @@ one as spare.py, and copy a file with these two lines as boot.py:
     import spare
     spare.run()
 
-It runs for as long as it has power, and starts again by itself if anything goes wrong. It never pings
-anything: it overhears the answers to the box's own pings, so the speaker's line only works while the box is
-running live.py. http://<its address>/readings has the readings, as live.py describes.
+It runs for as long as it has power, and starts again by itself if anything goes wrong. It never pings the
+speaker: it overhears the answers to the box's own pings, so the speaker's line only works while the box is
+running live.py. http://<its address>/stream and /readings have the readings, as live.py describes.
 
 For 5 seconds after each start it can be interrupted over USB. Holding its BOOTSEL button for a few seconds
 later on stops it for good, by removing boot.py.
@@ -24,6 +24,7 @@ import listen
 import live
 import path
 
+RATE = 50  # packets a second for the Wi-Fi box to acknowledge
 QUIET_FOR = 20000  # ms without a beacon before it starts again
 
 
@@ -49,7 +50,6 @@ def run(turns=None):
 
 def _serve(machine, network, rp2, turns):
     import radio
-    import socket
 
     light = machine.Pin("LED", machine.Pin.OUT)
     box = path.join()
@@ -60,13 +60,10 @@ def _serve(machine, network, rp2, turns):
     listener = listen.Listener(radio, wlan, [box] + speaker)
     lines = [live.Path("pico")] + [live.Path("spkpico", live.SPEAKER_QUIET, live.SPEAKER_NEED) for _ in speaker]
     since = live.Since()
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(("0.0.0.0", 80))
-    server.listen(2)
-    server.settimeout(0)
+    page, nudge = live.Page(lines), live.Nudge(RATE)
     print("joined %s. Readings: http://%s/readings" % (box[0], wlan.ifconfig()[0]))
-    heard = blinked = time.ticks_ms()
+    heard = blinked = last = time.ticks_ms()
+    elapsed = 0
     lit = False
     held = 0
     listener.on(1)
@@ -76,13 +73,20 @@ def _serve(machine, network, rp2, turns):
                 turns -= 1
             dog.feed()
             now = time.ticks_ms()
+            elapsed += time.ticks_diff(now, last)
+            last = now
+            nudge(elapsed)
             for who, level, speed, kind, at in listener.notes()[0]:
                 ms = since(at)
                 if who == 0 and kind == path.BEACON:
                     lines[0].add(ms, level)
                     heard = now
-                elif who == 1 and kind == live.BLOCK_ACK and speed == live.SPEED:
-                    lines[1].add(ms, level)
+                    page.parts.append("b%d,%d\n" % (ms, level))
+                elif kind == live.BLOCK_ACK and speed == live.SPEED:
+                    if who:
+                        lines[1].add(ms, level)
+                    page.parts.append("%s%d,%d\n" % ("s" if who else "m", ms, level))
+            page.send()
             if time.ticks_diff(now, heard) > QUIET_FOR:
                 raise path.Stop("nothing from the Wi-Fi box for %d seconds" % (QUIET_FOR // 1000))
             if time.ticks_diff(now, blinked) >= 1000:
@@ -95,10 +99,10 @@ def _serve(machine, network, rp2, turns):
                     os.remove("boot.py")
                     print("Stopped for good")
                     return
-            live._answer(server, lines, 0)
-            time.sleep_ms(20)
+            page.answer(lines, 0)
+            time.sleep_ms(4)
     finally:
         listener.on(0)
         listener.senders(0)
-        server.close()
+        page.close()
         light.value(0)
