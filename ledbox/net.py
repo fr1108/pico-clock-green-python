@@ -9,6 +9,10 @@ from .feeds import WEATHER_FIELDS, Headlines, parse_weather
 GEOCODE = "http://geocoding-api.open-meteo.com/v1/search?count=1&name="
 FORECAST = "http://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s"
 MAX_JSON = 16_000
+# A secure connection needs one 17 KB piece of memory, and after a few hours the free memory
+# can be in smaller pieces than that. So this much is set aside between connections.
+SPARE = 18_000
+_spare = None
 
 
 def quote(s):
@@ -81,8 +85,24 @@ async def _get(url, on_chunk, context, headers):
 
 
 async def get(url, on_chunk, context=None, headers=""):
-    gc.collect()  # a TLS connection needs a big block of memory
-    await asyncio.wait_for(_get(url, on_chunk, context, headers), 30)
+    global _spare
+    keep = _spare is not None
+    _spare = None
+    gc.collect()
+    try:
+        await asyncio.wait_for(_get(url, on_chunk, context, headers), 30)
+    finally:
+        if keep:
+            set_aside()
+
+
+def set_aside():
+    global _spare
+    gc.collect()
+    try:
+        _spare = bytearray(SPARE)
+    except MemoryError:
+        _spare = b""  # try again after the next connection
 
 
 async def get_json(url, context=None):
@@ -164,6 +184,7 @@ async def run(box):
         return
     import network
 
+    set_aside()
     from . import web
     from .update import Updater
 

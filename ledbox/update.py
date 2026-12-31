@@ -9,6 +9,7 @@ Only this folder is updated. The story model and MicroPython itself need new fir
 """
 import asyncio
 import binascii
+import errno
 import hashlib
 import json
 import os
@@ -21,6 +22,7 @@ from . import net
 
 TREE = "https://api.github.com/repos/%s/git/trees/%s:ledbox"
 COMMIT = "https://api.github.com/repos/%s/commits/%s"
+BUILT_IN = "https://api.github.com/repos/%s/git/trees/%s"
 SHA_ONLY = "Accept: application/vnd.github.sha\r\n"
 # Unlike the API, this can carry on from part-way through a file, and has no hourly limit.
 FILE = "https://raw.githubusercontent.com/%s/%s/ledbox/%s"
@@ -32,25 +34,30 @@ TRIAL_RETRY_MS = 60_000
 SOAK_MS = 5 * 60_000  # long enough to show every mode in the rotation
 MAX_FILE = 100_000
 FETCH_TRIES = 4  # in a row with nothing arriving
+LIST = "built_in.json"  # see __init__.py
 PAUSE_MS = 2000  # between tries
 NEEDED = ("__init__.py", "start.py", "update.py")  # without these it could never update again
 
 
-def _secure():
-    """A TLS context that only trusts GitHub's certificate authorities. This is code we are
-    about to run, so unlike the news it matters who sent it."""
+def _secure(number):
+    """A TLS context that only trusts one of GitHub's certificate authorities. This is code we
+    are about to run, so unlike the news it matters who sent it. Each one takes 3 KB."""
     import ssl
 
     from . import certs
 
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.verify_mode = ssl.CERT_REQUIRED
-    for root in certs.ROOTS:
-        context.load_verify_locations(cadata=root)
-    # They're copied into the context, so free them. The package keeps a reference too.
+    context.load_verify_locations(cadata=certs.ROOTS[number])
+    last = number == len(certs.ROOTS) - 1
+    # It's copied into the context, so free the list. The package keeps a reference too.
     sys.modules.pop(certs.__name__, None)
     del sys.modules["ledbox"].certs
-    return context
+    return context, last
+
+
+def _no_memory(e):
+    return isinstance(e, MemoryError) or isinstance(e, OSError) and e.errno == errno.ENOMEM
 
 
 def _hash(size):
@@ -76,6 +83,34 @@ def _have(f, path):
         return False
 
 
+def _imports(path):
+    """The box's own modules that a file imports as it loads."""
+    found = []
+    with open(path) as file:
+        for line in file:
+            if line.startswith("from . import "):
+                found += [name.strip() for name in line[14:].split("#")[0].split(",")]
+            elif line.startswith("from ."):
+                found.append(line[6:].split()[0])
+    return found
+
+
+def _order(folder, same):
+    """[name, whether it's built in] for each module in `same`, after everything it imports."""
+    done, order = [], []
+
+    def visit(name):
+        if name not in done:
+            done.append(name)
+            for other in _imports(folder + "/ledbox/" + name + ".py"):
+                visit(other)
+            order.append([name, name in same])
+
+    for name in sorted(same):
+        visit(name)
+    return order
+
+
 def _prepare(folder, names):
     """Make the folder if need be, and clear out any files that aren't in `names`."""
     for path in (launcher.FOLDER, folder, folder + "/ledbox"):
@@ -86,6 +121,10 @@ def _prepare(folder, names):
     for name in os.listdir(folder + "/ledbox"):
         if name not in names:
             os.remove(folder + "/ledbox/" + name)
+    try:
+        os.remove(folder + "/" + LIST)
+    except OSError:
+        pass
 
 
 class Updater:
@@ -95,6 +134,7 @@ class Updater:
         self.due = self.started
         state = launcher.load()
         self.trial = "trial" in state
+        self.root = 0  # which certificate authority worked last
         self._say(
             "Trying out a new version" if self.trial
             else "The last update failed, so this is the version before it" if state.get("bad")
@@ -122,7 +162,18 @@ class Updater:
             return
         self.box.update_asked = False
         try:
-            await self._check(asked)
+            try:
+                await self._check(asked)
+            except Exception as e:
+                if not _no_memory(e):
+                    raise
+                print("Update: short of memory, so trying with the display at rest")
+                e = None
+                await self.box.pause("...")
+                try:
+                    await self._check(asked)
+                finally:
+                    self.box.resume()
             wait = CHECK_MS
         except Exception as e:
             self._say("Couldn't check for updates: " + (str(e).strip() or repr(e)))
@@ -131,11 +182,20 @@ class Updater:
 
     async def _check(self, asked):
         settings = self.box.settings
-        context = _secure()
-        try:
-            found = await net.get_json(TREE % (settings.UPDATE_REPO, settings.UPDATE_BRANCH), context)
-        except net.NotFound:
-            found = {"sha": "", "tree": []}
+        while True:
+            context, last = _secure(self.root)
+            try:
+                found = await net.get_json(TREE % (settings.UPDATE_REPO, settings.UPDATE_BRANCH), context)
+                break
+            except net.NotFound:
+                found = {"sha": "", "tree": []}
+                break
+            except ValueError as e:
+                if "certificate" not in str(e):
+                    raise
+                self.root = 0 if last else self.root + 1
+                if last:
+                    raise
         version = found["sha"]
         state = launcher.load()
 
@@ -153,6 +213,8 @@ class Updater:
             self._say("Nothing to install on GitHub yet")
         elif version == current:
             self._say("Up to date")
+            if "current" in state:
+                await self._share(launcher.FOLDER + "/" + state["current"][0], found["tree"], context)
         elif version == state.get("bad") and not asked:
             self._say("The newest version didn't work here, so waiting for the next one")
         elif version == state["seen"] and "current" not in state and not asked:
@@ -191,12 +253,36 @@ class Updater:
                 await self._fetch(f, folder + "/ledbox/" + f["path"], commit)
         finally:
             self.box.resume()
+        await self._share(folder, files, context)
         while self.box.timer.running:  # started while this was going on
             await asyncio.sleep(1)
         state["trial"] = [slot, found["sha"], 0]
         state.pop("bad", None)
         launcher.save(state)
         self._restart()
+
+    async def _share(self, folder, files, context):
+        """List the files that are the same as the built-in ones, to save memory from the next
+        start on. It's only a saving, so it doesn't matter if this fails."""
+        try:
+            os.stat(folder + "/" + LIST)
+            return
+        except OSError:
+            pass
+        if not launcher.TREE:
+            return
+        try:
+            built_in = await net.get_json(BUILT_IN % (self.box.settings.UPDATE_REPO, launcher.TREE), context)
+            built_in = {f["path"]: f["sha"] for f in built_in["tree"]}
+            # certs is only loaded for a moment at a time.
+            same = [f["path"][:-3] for f in files if built_in.get(f["path"]) == f["sha"]
+                    and f["path"] not in ("__init__.py", "certs.py")]
+            order = _order(folder, same)
+            with open(folder + "/" + LIST + ".new", "w") as f:
+                json.dump(order, f)
+            os.rename(folder + "/" + LIST + ".new", folder + "/" + LIST)
+        except Exception as e:
+            print("Update: can't share the built-in code:", repr(e))
 
     async def _fetch(self, f, path, commit):
         """Download one file, unless an earlier attempt or version left the same one here."""
