@@ -61,9 +61,9 @@ async def _get(url, on_chunk, context, headers):
                 continue
             if status == 404:
                 raise NotFound(host)
-            if status != 200:
+            if status != (206 if "Range:" in headers else 200):
                 raise BadStatus("HTTP %d from %s" % (status, host))
-            while True:
+            while left != 0:
                 chunk = await reader.read(1024)
                 if not chunk:
                     if left:  # seen now and then on the Pico 2 W, with nothing wrong at the far end
@@ -73,6 +73,7 @@ async def _get(url, on_chunk, context, headers):
                     left -= len(chunk)
                 if on_chunk(chunk):
                     return
+            return
         finally:
             writer.close()
             await writer.wait_closed()

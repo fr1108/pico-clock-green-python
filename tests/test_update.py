@@ -73,22 +73,31 @@ class GitHub:
         self.version = version
 
     async def get(self, url, on_chunk, context=None, headers=""):
-        assert context == "context" and url.startswith("https://api.github.com/")
+        if "/commits/" in url:
+            assert context == "context" and "vnd.github.sha" in headers
+            on_chunk(b"c" * 40)
+            return
         if "/trees/" in url:
+            assert context == "context" and url.startswith("https://api.github.com/")
             if self.folder is None:
                 raise net.NotFound()
             tree = [{"path": n, "type": "blob", "size": len(d), "sha": sha(d)}
                     for n, d in sorted(self.folder.items())]
             on_chunk(json.dumps({"sha": self.version, "tree": tree}).encode())
             return
+        assert url.startswith("https://raw.githubusercontent.com/") and "/" + "c" * 40 + "/ledbox/" in url
         self.fetched += 1
         self.fail_after -= 1
         if self.fail_after < 0:
             raise OSError("connection lost")
-        data = [d for d in self.folder.values() if sha(d) == url.split("/")[-1]][0]
+        data = self.folder[url.split("/")[-1]]
+        assert data, "an empty file needs no download"
+        if headers:
+            data = data[int(headers.split("=")[1].split("-")[0]):]
         cut = self.cuts.pop(0) if self.cuts else None
         if cut is not None:
-            on_chunk(data[:cut])
+            if cut:
+                on_chunk(data[:cut])
             raise OSError("stopped early")
         for i in range(0, len(data), 7):
             on_chunk(data[i:i + 7] if not self.damage else b"?" * len(data[i:i + 7]))
@@ -230,7 +239,7 @@ async def test_failed_downloads_change_nothing_and_are_retried():
     _, box, up = boot()
     await poll(up)
     hub.publish("v1", box="x" * 40)
-    hub.fail_after = 1  # so box.py is the first to be lost
+    hub.fail_after = 0  # so box.py is the first to be lost
     assert not await poll(up) and "connection lost" in box.update_text
     hub.fail_after = 999
     hub.damage = True
@@ -245,12 +254,27 @@ async def test_files_cut_short_are_fetched_again():
     _, box, up = boot()
     await poll(up)
     hub.publish("v1", box="b" * 40, net="n" * 40)
-    hub.cuts = [0, 39, 20]
+    hub.cuts = [0, 30, 5]  # the last picks up at 30, so 35 have arrived
     assert await poll(up)
-    assert hub.fetched == 5 + 3
+    assert hub.fetched == 2 + 3
     for name in ("box.py", "net.py"):
         with open(ROOT + "/updates/a/ledbox/" + name, "rb") as f:
             assert f.read() == hub.folder[name]
+
+
+async def test_giving_up_only_when_nothing_arrives():
+    hub = setup()
+    _, box, up = boot()
+    await poll(up)
+    hub.publish("v1", box="b" * 100)
+    hub.cuts = [0, 0, 0, 1] * 5  # always gets a little further before the fourth try
+    assert await poll(up)
+    hub = setup()
+    _, box, up = boot()
+    await poll(up)
+    hub.publish("v1", box="b" * 100)
+    hub.cuts = [50, 0, 0, 0, 0]
+    assert not await poll(up) and "stopped early" in box.update_text and hub.fetched == 5
 
 
 async def test_whole_files_are_not_fetched_again():
@@ -262,7 +286,7 @@ async def test_whole_files_are_not_fetched_again():
     real = hub.get
 
     async def flaky(url, *a, **k):
-        if sha(b"last") in url:
+        if "zzz.py" in url:
             raise OSError("no luck")
         await real(url, *a, **k)
 
@@ -285,15 +309,43 @@ async def test_unwanted_files_are_removed():
     assert sorted(os.listdir(ROOT + "/updates/a/ledbox")) == sorted(update.NEEDED)
 
 
-async def test_refusals_are_not_repeated():
+async def test_the_timer_comes_first():
     hub = setup()
     _, box, up = boot()
     await poll(up)
     hub.publish("v1")
+    box.command({"timer": 5})
+    assert not await poll(up) and "timer" in box.update_text and not hub.fetched
+
+
+async def test_display_rests_while_downloading():
+    hub = setup()
+    _, box, up = boot()
+    await poll(up)
+    hub.publish("v1", box="b", net="n", usb="u")
+    real, seen = hub.get, []
+
+    async def get(url, *a, **k):
+        if "raw." in url:
+            seen.append(box.paused)
+            if len(seen) == 3:
+                raise net.BadStatus("HTTP 403")
+        await real(url, *a, **k)
+
+    net.get = get
+    assert not await poll(up)
+    assert seen == [True] * 3 and not box.paused
+
+
+async def test_refusals_are_not_repeated():
+    hub = setup()
+    _, box, up = boot()
+    await poll(up)
+    hub.publish("v1", box="b")
     real, asked = hub.get, []
 
     async def refuse(url, *a, **k):
-        if "/blobs/" in url:
+        if "raw." in url:
             asked.append(url)
             raise net.BadStatus("HTTP 403")
         await real(url, *a, **k)

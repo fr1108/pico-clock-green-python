@@ -30,6 +30,7 @@ class Box:
         self._alerts = []
         self._alerting = False
         self._task = None
+        self.paused = False
         self.problem = None  # the last thing that went wrong on screen
         self.update_text = "Updates come over Wi-Fi"
         self.update_asked = False
@@ -74,6 +75,17 @@ class Box:
             self._alerts.append((text, times, beep))
         if not self._alerting:
             self.restart()
+
+    async def pause(self, text):
+        """Show `text` without moving, and leave the processor free, until resume()."""
+        if not self.paused:
+            self.paused = True
+            self.restart()
+            await asyncio.sleep_ms(50)  # for what was on screen to stop
+        self.display.centre(render(text, narrow=True))
+
+    def resume(self):
+        self.paused = False
 
     def next_mode(self):
         names = [None] + [m.name for m in MODES]
@@ -120,6 +132,8 @@ class Box:
 
     async def _show_forever(self):
         while True:
+            while self.paused:
+                await asyncio.sleep_ms(100)
             for light in ("C", "AM", "PM"):
                 self.display.light(light, False)
             self._task = asyncio.create_task(self._turn())

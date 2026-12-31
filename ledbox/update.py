@@ -20,16 +20,18 @@ import launcher
 from . import net
 
 TREE = "https://api.github.com/repos/%s/git/trees/%s:ledbox"
-BLOB = "https://api.github.com/repos/%s/git/blobs/%s"
-RAW = "Accept: application/vnd.github.raw\r\n"
-# GitHub allows 60 requests an hour without an account. This makes at most 20, and
-# installing a version takes about another 20.
+COMMIT = "https://api.github.com/repos/%s/commits/%s"
+SHA_ONLY = "Accept: application/vnd.github.sha\r\n"
+# Unlike the API, this can carry on from part-way through a file, and has no hourly limit.
+FILE = "https://raw.githubusercontent.com/%s/%s/ledbox/%s"
+# GitHub allows 60 requests an hour without an account. This makes at most 20, plus
+# one for each attempt to install.
 CHECK_MS = 5 * 60_000
 EARLY_MS = 2 * 60_000  # how much sooner it may check, if the clock is showing
 TRIAL_RETRY_MS = 60_000
 SOAK_MS = 5 * 60_000  # long enough to show every mode in the rotation
 MAX_FILE = 100_000
-FETCH_TRIES = 4
+FETCH_TRIES = 4  # in a row with nothing arriving
 PAUSE_MS = 2000  # between tries
 NEEDED = ("__init__.py", "start.py", "update.py")  # without these it could never update again
 
@@ -171,49 +173,65 @@ class Updater:
             launcher.save(state)
             self._restart()
             return
+        if self.box.timer.running:  # it needs the display, and restarting would lose it
+            self._say("Waiting for the timer to finish")
+            return
         self._say("Installing a new version")
-        self.box.alert("Updating")
         slot = "b" if "current" in state and state["current"][0] == "a" else "a"
         folder = launcher.FOLDER + "/" + slot
         _prepare(folder, names)
-        for f in files:
-            await self._fetch(f, folder + "/ledbox/" + f["path"], context)
-            await asyncio.sleep_ms(0)
-        while self.box.timer.running:  # restarting would lose it
+        commit = bytearray()
+        await net.get(COMMIT % (self.box.settings.UPDATE_REPO, self.box.settings.UPDATE_BRANCH),
+                      commit.extend, context, SHA_ONLY)
+        commit = commit.decode()
+        # On the real clock, big files kept arriving short while it was busy drawing.
+        try:
+            for i, f in enumerate(files):
+                await self.box.pause(str(len(files) - i))  # how many are left
+                await self._fetch(f, folder + "/ledbox/" + f["path"], commit)
+        finally:
+            self.box.resume()
+        while self.box.timer.running:  # started while this was going on
             await asyncio.sleep(1)
         state["trial"] = [slot, found["sha"], 0]
         state.pop("bad", None)
         launcher.save(state)
         self._restart()
 
-    async def _fetch(self, f, path, context):
+    async def _fetch(self, f, path, commit):
         """Download one file, unless an earlier attempt or version left the same one here."""
-        if f["size"] > MAX_FILE:
+        size = f["size"]
+        if size > MAX_FILE:
             raise ValueError(f["path"] + " is too big")
         if _have(f, path):
             return
-        for tries_left in range(FETCH_TRIES - 1, -1, -1):
-            try:
-                await self._download(f, path, context)
-                return
-            except net.BadStatus:  # such as too many requests, which asking again makes worse
-                raise
-            except (OSError, ValueError, asyncio.TimeoutError) as e:
-                if not tries_left:
-                    raise
-                print("Update: trying again:", f["path"], repr(e))
-            await asyncio.sleep_ms(PAUSE_MS)
-
-    async def _download(self, f, path, context):
-        check = _hash(f["size"])
+        check = _hash(size)
+        got = 0
+        # This site's certificate isn't checked, because the hash came from one that was.
+        url = FILE % (self.box.settings.UPDATE_REPO, commit, f["path"])
         with open(path, "wb") as out:
 
             def add(chunk):
+                nonlocal got
                 check.update(chunk)
                 out.write(chunk)
+                got += len(chunk)
+                return got >= size
 
-            await net.get(BLOB % (self.box.settings.UPDATE_REPO, f["sha"]), add, context, RAW)
-        if not _matches(check, f["sha"]):
+            tries_left = FETCH_TRIES
+            while got < size:
+                before = got
+                try:
+                    await net.get(url, add, None, "Range: bytes=%d-\r\n" % got if got else "")
+                except net.BadStatus:
+                    raise
+                except (OSError, asyncio.TimeoutError) as e:
+                    tries_left = FETCH_TRIES if got > before else tries_left - 1
+                    if not tries_left:
+                        raise
+                    print("Update: %s stopped at %d of %d:" % (f["path"], got, size), repr(e))
+                    await asyncio.sleep_ms(PAUSE_MS)
+        if got != size or not _matches(check, f["sha"]):
             raise ValueError(f["path"] + " arrived damaged")
 
     def _restart(self):

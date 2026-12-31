@@ -484,12 +484,23 @@ def test_bad_commands():
 async def test_fetching():
     async def site(reader, writer):
         path = (await reader.readline()).split()[1].decode()
-        while (await reader.readline()).strip():
-            pass
+        ranged = False
+        while True:
+            line = (await reader.readline()).strip().lower()
+            if not line:
+                break
+            ranged = ranged or line == b"range: bytes=4-"
         if path == "/moved":
             writer.write(b"HTTP/1.0 302 Found\r\nLocation: /rss\r\n\r\n")
         elif path == "/rss":
             writer.write(b"HTTP/1.0 200 OK\r\n\r\n" + RSS)
+        elif path == "/held":  # the connection stays open afterwards
+            writer.write(b"HTTP/1.0 200 OK\r\nContent-Length: 7\r\n\r\nonly7..")
+            await writer.drain()
+            await asyncio.sleep(3)
+        elif path == "/part":
+            writer.write(b"HTTP/1.0 206 Partial Content\r\nContent-Length: 3\r\n\r\n7.." if ranged
+                         else b"HTTP/1.0 200 OK\r\nContent-Length: 7\r\n\r\nonly7..")
         elif path == "/short":
             writer.write(b"HTTP/1.0 200 OK\r\nContent-Length: 10\r\n\r\nonly7..")
         elif path == "/whole":
@@ -525,6 +536,16 @@ async def test_fetching():
         assert False
     except OSError as e:
         assert "3 bytes early" in str(e)
+    start = time.ticks_ms()
+    await net.get(here + "held", got.append)
+    assert got[-1] == b"only7.." and time.ticks_diff(time.ticks_ms(), start) < 1000
+    await net.get(here + "part", got.append, None, "Range: bytes=4-\r\n")
+    assert got[-1] == b"7.."
+    try:
+        await net.get(here + "whole", got.append, None, "Range: bytes=4-\r\n")
+        assert False
+    except net.BadStatus:  # it sent the whole file instead
+        pass
     await net.get(here + "short", lambda chunk: True)  # stopping on purpose is fine
     server.close()
     await server.wait_closed()
@@ -587,6 +608,30 @@ async def test_web_page_starts_whether_or_not_wifi_was_already_connected():
             setattr(net, n, f)
         web.serve = old[-1]
         del sys.modules["network"]
+
+
+async def test_pause():
+    async def check(box):
+        for name in ("clock", "news", "art"):
+            box.pick(name)
+            await asyncio.sleep_ms(60)
+            await box.pause("18")
+            still = bytes(box.hw.rows)
+            draws = []
+            paint, draw = box.display.paint, box.display.draw
+            box.display.paint = box.display.draw = lambda *a: draws.append(1)
+            await asyncio.sleep_ms(300)
+            assert not draws and box.hw.rows[17] == still_row(still), name
+            box.display.paint, box.display.draw = paint, draw
+            box.resume()
+            await asyncio.sleep_ms(300)
+            assert box.current == name and bytes(box.hw.rows) != still, name
+
+    def still_row(b):
+        from array import array
+        return array("I", b)[17]
+
+    await running(new_box(), check)
 
 
 async def test_web():
