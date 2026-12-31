@@ -16,8 +16,9 @@ from .display import HEIGHT, WIDTH
 from .scenes import SIN
 
 HAND = 1.6  # stops of shade that count as a hand right over the sensor
-COVER, UNCOVER = 1.1, 0.55  # stops to become dark, and to stop. The gap ignores a wobble,
-# and the LEDs' own glow off your palm
+# Stops to become dark, and to stop. On the real clock in the afternoon, a hand against the
+# end was 1.6 to 2.3, and one a few centimetres away was 0.8 to 1.1.
+COVER, UNCOVER = 1.25, 0.95
 NIGHT, MORNING = 3.1, 2.6  # so dark that there's no light left to put out; about 58700 and 56300
 SETTLE_MS = 90_000  # shaded for this long, it must be the room and not a hand
 
@@ -45,11 +46,12 @@ class Shade:
         elif over > COVER or self.now > NIGHT:
             self.dark = True
             self.held = 0
-        # Get used to more light in a few seconds. Dusk takes longer, and a hand much longer.
+        # Get used to more light in a few seconds. Dusk takes longer, and a hand much longer,
+        # or lingering near it would use up the shade that covering it needs.
         if over < 0:
             slow = 2500
         elif not self.dark:
-            slow = 25_000
+            slow = 25_000 if over < 0.35 else 200_000
         else:
             slow = 8000 if self.held > SETTLE_MS else 0
         if slow:
