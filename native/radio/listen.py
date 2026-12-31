@@ -2,7 +2,8 @@
 
     mpremote cp devices.csv :devices.csv + run native/radio/listen.py
 
-devices.csv has a line for each device: name,hardware address,network address. Up to 12.
+devices.csv has a line for each device: name,hardware address,network address. Your own router is
+added by itself, so without the file this still checks that listening works. Up to 12 in all.
 It needs firmware whose Wi-Fi chip has the listening code added; it says so if not. That code notes
 only the packets of the devices on the list, inside the chip: which device, how strong, how fast, what
 kind and when. Nothing about anyone else is kept, and nobody's packets are passed on or stored.
@@ -24,18 +25,26 @@ SET_MONITOR = 108 << 1 | 1
 SECONDS = 120
 
 
+def routers(wlan, name, gateway):
+    """The boxes that make up the home network, strongest first."""
+    found = sorted((-seen[3], bytes(seen[1]), seen[2]) for seen in wlan.scan() if seen[0] == name.encode())
+    return [("Router on channel %d" % channel, mac, "" if i else gateway) for i, (_, mac, channel) in enumerate(found[:3])]
+
+
 def read_devices(path="devices.csv"):
     devices = []
-    with open(path) as f:
+    try:
+        f = open(path)
+    except OSError:
+        return devices
+    with f:
         for line in f:
             parts = [p.strip() for p in line.split(",")]
             if len(parts) < 2 or parts[1].count(":") + parts[1].count("-") != 5:
                 continue  # a heading, or a device whose address isn't known
             mac = bytes(int(p, 16) for p in parts[1].replace("-", ":").split(":"))
             devices.append((parts[0], mac, parts[2] if len(parts) > 2 else ""))
-    if not devices:
-        raise Stop("devices.csv lists no hardware addresses")
-    return devices[:SENDERS]
+    return devices
 
 
 def echo(number):
@@ -128,8 +137,16 @@ def work(probe, out):
     import network
     import socket
 
-    devices = read_devices()
+    from ledbox import settings
+
     wlan = network.WLAN(network.STA_IF)
+    devices = routers(wlan, settings.WIFI_NAME, wlan.ifconfig()[2])
+    probe.feed()
+    if not devices:
+        raise Stop("the box can't find its own router")
+    known = [mac for _, mac, _ in devices]
+    devices = (devices + [d for d in read_devices() if d[1] not in known])[:SENDERS]
+    probe.log("listening for: " + ", ".join(name for name, _, _ in devices))
     listener = Listener(probe.radio, wlan, devices)
     probe.show("HEAR")
     before = listener.counts()[1]

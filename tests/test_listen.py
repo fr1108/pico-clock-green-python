@@ -49,8 +49,14 @@ class Chip(t.Chip):
 
 import network
 import socket
+from ledbox import settings
 
 network.WLAN.ioctl = lambda self, cmd, buf: (cmd == 217 or 1 / 0) and setattr(t.chip, "listening", buf[0] == 1)
+
+
+network.WLAN.scan = lambda self: [
+    (b"next door", MACS[2], 6, -30, 0, 0), (settings.WIFI_NAME.encode(), MACS[0], 6, -50, 0, 0),
+]
 
 
 class Raw:
@@ -76,13 +82,16 @@ def run():
 listen.SECONDS = 2
 os.chdir(t.FOLDER)
 with open("devices.csv", "w") as f:
-    f.write("name,mac,ip\nRouter,A4-B1-C2-03-04-05,192.168.1.1\nTV,00:1b:02:03:04:05,192.168.1.9\nPlug,00:1b:02:03:04:06,\nUnknown,,192.168.1.3\n")
+    f.write("name,mac,ip\nMain router,A4-B1-C2-03-04-05,192.168.1.1\nTV,00:1b:02:03:04:05,192.168.1.9\nPlug,00:1b:02:03:04:06,\nUnknown,,192.168.1.3\n")
 log = run()
 print(log)
 assert "RESULT: 2 of 3 devices heard" in log and "Plug: not heard" in log and "0 missed" in log, log
 assert "still on Wi-Fi while listening: True. Stopped listening: True" in log
 assert set(pings) == {"192.168.1.1", "192.168.1.9"}
 assert os.stat("listen.csv")[6] > 1000
+os.remove("devices.csv")
+log = run()
+assert "listening for: Router on channel 6\n" in log and "RESULT: 1 of 1" in log, log
 Chip.has_code = False
 assert "has no listening code" in run()
 print("ok")
