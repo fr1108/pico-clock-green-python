@@ -23,6 +23,7 @@ button.on{background:#6f6;color:#000}#out{min-height:1.5em}
 <textarea id="text" rows="3" maxlength="500"></textarea>
 <button id="say">Show now</button><button id="beep">Show with beep</button><button id="keep">Keep in rotation</button>
 <h2>Show</h2><div id="modes"></div>
+<h2>Pictures</h2><div id="pictures"></div>
 <h2>Timer (minutes)</h2><div id="timers"></div>
 <h2>Brightness</h2><div id="levels"></div>
 <h2>Updates</h2><p id="version"></p><button id="update">Check now</button>
@@ -46,6 +47,7 @@ function row(id,items,key,now){
 }
 function draw(s){
   row('modes',s.modes,'mode',s.mode);
+  row('pictures',s.pictures,'art',s.picture);
   row('timers',[1,3,5,10,15,25,45,60],'timer');
   $('version').textContent=s.update;
   row('levels',['auto',0,1,2,3],'brightness',s.brightness);

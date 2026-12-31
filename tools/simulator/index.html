@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>LED box mockup</title>
-<meta name="claude:search" content="An interactive mockup of a green LED matrix clock with a tiny language model inside, which writes endless children's stories that scroll across the display. The person chooses the opening words, warms or darkens the room, presses three buttons, sends messages and sets timers. A black LED sign sits on a coral wall and shelf. Also a simulator or emulator of a Raspberry Pi Pico dot-matrix ticker.">
+<meta name="claude:search" content="An interactive mockup of a green LED matrix clock that plays slow animated pictures, such as fireworks, a boat at sea, DNA, a fire and a ringed planet, which melt into the time. It also holds a tiny language model that writes children's stories. The person picks a picture, chooses the opening words of a story, warms or darkens the room, presses three buttons, sends messages and sets timers. A black LED sign sits on a coral wall and shelf. Also a simulator or emulator of a Raspberry Pi Pico dot-matrix ticker.">
 <meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@450;700&display=swap">
 <style>
@@ -31,6 +31,7 @@ textarea{width:100%;font:inherit;font-size:17px;padding:10px 12px;border:2px sol
 input[type=range]{width:100%;height:44px;accent-color:#260d07}
 :focus-visible{outline:3px solid #1265d8;outline-offset:2px}
 small{font-size:14px}
+#art{grid-column:1/-1}#pictures button{text-transform:capitalize}#all{font:inherit;color:inherit;background:none;border:0;padding:8px 4px;text-decoration:underline;cursor:pointer}
 dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}dt{font-weight:700}dd{margin:0}
 #mind{min-height:11em}
 #stage{font-weight:700;margin-bottom:8px}
@@ -43,12 +44,15 @@ dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}d
 </style></head><body>
 <div id="wall">
 <header style="padding-top:0;padding-bottom:24px"><h1>LED box mockup</h1>
-<p>This runs the box's own code, with the LEDs drawn on screen. A tiny language model inside it is making up the story as it scrolls.</p></header>
+<p>This runs the box's own code, with the LEDs drawn on screen. Each picture melts out of the time, then the time comes back.</p></header>
 <div id="box"><div id="case">
 <canvas id="led" role="img" aria-label="The LED display"></canvas>
 <div id="keys"><button id="k0">Top</button><button id="k1">Middle</button><button id="k2">Bottom</button></div>
 </div></div><div id="shelf"><canvas id="shine" aria-hidden="true"></canvas></div></div>
 <div id="floor"><main>
+<section id="art"><h2>Pick a picture</h2>
+<div class="row" id="pictures"></div>
+<small>It stays on the one you pick. <button id="all">Play them all</button></small></section>
 <section id="tale"><h2><label for="opening">Start a story</label></h2>
 <textarea id="opening" rows="1" maxlength="200">One day, a robot named Finlay</textarea>
 <div class="row"><button id="tell">Tell this story</button><button id="any">Make one up</button><button id="look">Watch it think</button></div>
@@ -64,13 +68,13 @@ dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px}d
 <section><h2>Choose what it shows</h2><div class="row" id="modes"></div></section>
 <section><h2>Start a timer (minutes)</h2><div class="row" id="timers"></div></section>
 <section><h2><label for="room">Darken the room</label></h2>
-<input type="range" id="room" min="0" max="100" value="25"><small>On auto brightness, the box dims itself as the room gets darker.</small></section>
+<input type="range" id="room" min="0" max="100" value="44"><small>On auto brightness, the box dims itself as the room gets darker.</small></section>
 <section><h2><label for="heat">Warm the room: <span id="degrees"></span></label></h2>
 <input type="range" id="heat" min="10" max="32" value="21"><small>The warmer the room, the wilder the next story. In the dark, stories begin at night.</small></section>
 <section><h2>Watching it think</h2><p>The glowing patches are the model's own activity as it picks its next word, slowed down so you can follow. Each of its five layers washes over the one before. Every dot is one neuron blended with its neighbours, as in a real brain scan. Then the words it nearly picked roll past dimly, and the one it picked lights up.</p></section>
 <section><h2>Buttons on the box</h2><dl>
 <dt>Top</dt><dd>Next mode. Hold to go back to rotating.</dd>
-<dt>Middle</dt><dd>Watch the storyteller think, skip a headline, or start and pause the timer. Hold for a new story, or to reset the timer.</dd>
+<dt>Middle</dt><dd>Next picture, watch the storyteller think, skip a headline, or start and pause the timer. Hold for a new story, or to reset the timer.</dd>
 <dt>Bottom</dt><dd>Brightness, or timer length before it starts. Holding it does something else.</dd></dl></section>
 <section><h2>What's real here</h2><p>The headlines and the weather are a sample saved on <span id="when"></span>. On the box they refresh every 15 minutes. The stories are written live in this page by the same 264,000-number model and code that the box runs, though your device is much faster than the box. Nothing is sent anywhere. The case is only a sketch. The letters, layout and button behaviour come from the box's own code.</p></section>
 </main></div>
@@ -154,17 +158,19 @@ function show(s){
     $(id).dataset.now=now;
     $(id).replaceChildren(...items.map(v=>{const b=document.createElement('button');b.textContent=v;if(now!==''){b.className=v===now?'on':'';b.ariaPressed=v===now}b.onclick=()=>send({[key]:v});return b}));
   };
+  row('pictures',s.pictures,'art',s.picture??'none');
   row('modes',s.modes,'mode',s.mode);
   row('timers',[1,3,5,10,15,25,45,60],'timer','');
 }
 $('say').onclick=()=>send({say:$('text').value},'Sent');
 $('beep').onclick=()=>send({say:$('text').value,beep:true},'Sent');
 $('tell').onclick=()=>send({story:$('opening').value});
+$('all').onclick=()=>send({art:''});
 $('any').onclick=()=>send({story:''});
 $('look').onclick=()=>send({brain:$('look').ariaPressed!=='true'});
 $('heat').oninput=()=>$('degrees').textContent=$('heat').value+'°C';$('heat').oninput();
 $('keep').onclick=()=>send({message:$('text').value},'Saved. It will come round after the news.');
-$('room').oninput=()=>{const d=1-$('room').value/125;$('wall').style.background=`rgb(${240*d},${105*d},${75*d})`;$('wall').style.color=d<.62?'#ffe3d8':''};
+$('room').oninput=()=>{const d=1-$('room').value/125;$('wall').style.background=`rgb(${240*d},${105*d},${75*d})`;$('wall').style.color=d<.7?'#ffe3d8':''};
 $('room').oninput();
 try{
   const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(u+' '+r.status);return r};
@@ -191,7 +197,7 @@ try{
   const story=mp.globals.get('sim').story;
   const speed=mp.globals.get('sim').speed;
   $('speed').oninput=()=>{$('pixels').textContent=$('speed').value;speed(+$('speed').value)};$('speed').oninput();
-  send({story:''});
+  send({art:''});
   setInterval(()=>{const t=JSON.parse(story()),put=(id,v)=>{if($(id).textContent!==v)$(id).textContent=v};
     put('page',t.text);$('look').ariaPressed=t.looking;$('look').className=t.looking?'on':'';$('mind').hidden=!t.looking;
     put('stage',t.stage==='thinking'?`Thinking: layer ${t.layer||1} of 5`:t.stage==='nearly'?`It nearly wrote “${t.rivals[t.at]?.[0]}”`:`It wrote “${t.word}”`);

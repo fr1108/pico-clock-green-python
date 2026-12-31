@@ -8,8 +8,9 @@ NEWS_FEEDS = (("BBC News", "https://feeds.bbci.co.uk/news/rss.xml"),)
 HEADLINES_PER_FEED = 10
 REFRESH_MINUTES = 15
 
-ROTATION = ("clock", "weather", "news", "message", "story")
+ROTATION = ("clock", "art", "weather", "news", "art", "message", "story")
 CLOCK_SECONDS = 15
+ART_SECONDS = 30  # each picture, including the time at both ends
 HEADLINES_PER_TURN = 3
 STORY_SECONDS = 60  # per turn; it stops at the end of a sentence
 HOUR_24 = True
