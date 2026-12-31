@@ -1,5 +1,6 @@
 # Change Log
 
+* **2026/12/29**: Rewritten as a multi-purpose display: news, weather, messages, timer, phone control
 * **2021/10/05**: Unified interface for the app classes
 * **2021/10/02**: Add basic time-set app
 * **2021/10/01**: Improved 'app' functionality

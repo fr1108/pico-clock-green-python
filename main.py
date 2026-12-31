@@ -1,21 +1,10 @@
-from scheduler import Scheduler
-from clock import Clock
-from apps import Apps
-from pomodoro import Pomodoro
-from time_set import TimeSet
-import machine
-machine.freq(250_000_000)
+import asyncio
 
-APP_CLASSES = [
-    Clock,
-    Pomodoro,
-    TimeSet,
-]
+from ledbox import net, settings, usb
+from ledbox.box import Box
+from ledbox.hw import Hardware
 
-scheduler = Scheduler()
-apps = Apps(scheduler)
-for App in APP_CLASSES:
-    apps.add(App(scheduler))
-
-print("STARTING...")
-scheduler.start()
+hw = Hardware()
+hw.load_clock()
+box = Box(hw, settings)
+asyncio.run(box.run(net.run(box), usb.listen(box)))

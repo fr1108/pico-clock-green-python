@@ -1,0 +1,17 @@
+# Copy this file to config.py and fill it in. Every line is optional;
+# ledbox/settings.py lists everything you can change.
+
+# Needs a Pico W or Pico 2 W, on a 2.4 GHz network. Leave out on a plain Pico.
+WIFI_NAME = "your network"
+WIFI_PASSWORD = "your password"
+
+LOCATION = "London"
+
+# (name to show, RSS or Atom address)
+NEWS_FEEDS = (
+    ("BBC News", "https://feeds.bbci.co.uk/news/rss.xml"),
+    # ("BBC Tech", "https://feeds.bbci.co.uk/news/technology/rss.xml"),
+)
+
+# What to rotate through: clock, weather, news, message, timer
+ROTATION = ("clock", "weather", "news", "message")

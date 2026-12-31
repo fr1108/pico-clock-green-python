@@ -1,2 +1,5 @@
-LASTRUN
+config.py
+state.json
 venv
+__pycache__
+out
