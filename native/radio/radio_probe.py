@@ -26,7 +26,7 @@ walk.bin on the box.
 
 survey.log ends by listing the tables that couldn't be read, or that may not exist, because
 finding nothing in those means nothing. survey.map is the first 256 entries of each table from
-0 to 127, 4 bytes each, with deadbeef for any that weren't read.
+0 to 63, 4 bytes each, with deadbeef for any that weren't read.
 
 walk.bin is a series of records: a byte for the phase, counting from 0, a byte for which source (255 for signal strength), the time in ms
 (4 bytes), then the readings. Signal strength is one signed byte of dBm.
@@ -43,8 +43,8 @@ UNREAD = 0xDEADBEEF  # in survey.map
 
 EROM_POINTER = 0x180000FC
 D11 = 0x812  # the 802.11 core's part number
-TABLES, DEEP = 128, 256
-SKIP = (0x21,)  # needs its clock turned on
+TABLES, DEEP = 64, 256  # table numbers are 6 bits
+SKIP = (0x1F, 0x20, 0x21)  # these stop the chip
 # The chip hung while registers around here were being read over and over
 LAST_REG = 0xAFF
 

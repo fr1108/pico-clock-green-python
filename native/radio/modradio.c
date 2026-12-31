@@ -204,8 +204,9 @@ static mp_obj_t radio_table(size_t n_args, const mp_obj_t *args) {
     mp_buffer_info_t out;
     mp_get_buffer_raise(args[3], &out, MP_BUFFER_WRITE);
     size_t n = out.len / 4;
-    // 0x21 needs its clock turned on first, so leave it alone.
-    if (id < 0 || id > 0xFF || id == 0x21 || first < 0 || n > MAX_ENTRIES || first + n > 0x1000) {
+    // The number is 6 bits, so 0x40 is 0 again. 0x1F to 0x21 stop the chip, probably because
+    // their clock is off.
+    if (id < 0 || id > 0x3F || (id >= 0x1F && id <= 0x21) || first < 0 || n > MAX_ENTRIES || first + n > 0x1000) {
         mp_raise_ValueError(NULL);
     }
     enter();
