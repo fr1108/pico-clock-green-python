@@ -42,7 +42,9 @@ def _secure():
     context.verify_mode = ssl.CERT_REQUIRED
     for root in certs.ROOTS:
         context.load_verify_locations(cadata=root)
-    del sys.modules[certs.__name__]  # they're copied into the context
+    # They're copied into the context, so free them. The package keeps a reference too.
+    sys.modules.pop(certs.__name__, None)
+    del sys.modules["ledbox"].certs
     return context
 
 
