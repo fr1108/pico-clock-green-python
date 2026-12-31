@@ -200,6 +200,18 @@ def share(probe):
             client.close()
 
 
+def say(word):
+    """Show a word before radio_probe takes the display over. Without this, a few LEDs just stay lit."""
+    from ledbox.display import Display
+    from ledbox.font import render
+    from ledbox.hw import Hardware
+
+    hw = Hardware()
+    hw.brightness(0.3)
+    Display(hw, 12).centre(render(word))
+    return hw
+
+
 def finished():
     """Go back to normal from the next start on."""
     for name in ("boot.py", "path.starts"):
@@ -211,11 +223,13 @@ def finished():
 
 def run():
     try:
+        hw = say("JOIN")
         try:
             box = join()
         except Exception as e:
             box = e  # said once the display and the log are ready
             join_any()
+        hw._timer.deinit()  # or two would drive the display at once
 
         def job(probe, out):
             word = "BAD"

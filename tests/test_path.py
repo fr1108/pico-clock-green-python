@@ -86,6 +86,8 @@ def watched(radio, strength, nudge, show, log, feed):
 
 
 radio_probe.Probe = watched
+stopped = []
+t.Box._timer = t.Module(deinit=lambda: stopped.append(1))
 
 
 class Server:
@@ -138,7 +140,7 @@ def run():
         f.write("a4:b1:c2:03:04:05\n")
     log = t.run(path.run, "path.log")
     assert "boot.py" not in os.listdir()
-    assert not t.chip.listening
+    assert not t.chip.listening and stopped and not stopped.clear()
     return log
 
 
