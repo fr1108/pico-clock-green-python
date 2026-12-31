@@ -367,6 +367,10 @@ async def test_fetching():
             writer.write(b"HTTP/1.0 302 Found\r\nLocation: /rss\r\n\r\n")
         elif path == "/rss":
             writer.write(b"HTTP/1.0 200 OK\r\n\r\n" + RSS)
+        elif path == "/short":
+            writer.write(b"HTTP/1.0 200 OK\r\nContent-Length: 10\r\n\r\nonly7..")
+        elif path == "/whole":
+            writer.write(b"HTTP/1.0 200 OK\r\ncontent-length: 7\r\n\r\nonly7..")
         elif path.startswith("/geo"):
             assert path.endswith("St%20Andrews"), path
             writer.write(b"HTTP/1.0 200 OK\r\n\r\n" + json.dumps(
@@ -390,6 +394,15 @@ async def test_fetching():
     await net.fetch_weather(box)
     assert box.weather["place"] == "St Andrews" and box.weather["temp"] == -5
     assert box.weather["tomorrow"]["rain"] == 0 and box.utc_offset == 3600
+    got = []
+    await net.get(here + "whole", got.append)
+    assert got == [b"only7.."]
+    try:
+        await net.get(here + "short", got.append)
+        assert False
+    except OSError as e:
+        assert "3 bytes early" in str(e)
+    await net.get(here + "short", lambda chunk: True)  # stopping on purpose is fine
     server.close()
     await server.wait_closed()
 
