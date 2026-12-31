@@ -69,7 +69,7 @@ Eyes see a calm glow. A phone's camera sees ghosts, words and the time hidden in
 `ghost` with the top button or the control page, which is also where you give it words to hide.
 Short ones are easiest to read. It isn't in the rotation until you add `"ghost"` to `ROTATION`.
 
-The display swaps between two pictures 120 times a second. One lights only the hidden shape, and
+The display swaps between two pictures about 120 times a second. One lights only the hidden shape, and
 the other only what's around it, so together they are a plain glow. To catch them apart:
 
 - **Film in slow motion** (240 a second), then pause the clip. This should work on most phones.
@@ -78,6 +78,10 @@ the other only what's around it, so together they are a plain glow. To catch the
   two seconds. Many phones only let you set the shutter in a "Pro" mode or another camera app.
 - **Stand back a little.** Up close, the words break into stripes, because a phone reads its
   picture from top to bottom.
+
+- **Tune the flicker to your phone** on the control page. Near 120 Hz (125 if it films at 25 or 50
+  pictures a second), nudge it until the shape stands still or drifts slowly. If it stops where
+  there's nothing to see, nudge it away and back.
 
 You may catch a glimpse without a camera if your eyes dart across it. If you are sensitive to
 flickering light, leave this mode and its clips alone.
@@ -150,6 +154,7 @@ curl http://ledbox.local/api -H 'Content-Type: application/json' -d '{"say": "Di
 | `"timer": 10` | Starts a timer, in minutes |
 | `"art": "sea"` | Stays on a picture; `""` plays them all |
 | `"ghost": "boo"` | Hides words for a camera to find; `""` goes back to its own |
+| `"ghost_hz": 120` | How many times a second the ghost layer flickers, 100 to 250. It starts at 120.5 |
 | `"brain": true` | Watches the storyteller think; `false` goes back to the story |
 | `"story": "words"` | Starts a story with those words, or `""` for any |
 | `"brightness": 2` | 0 to 3, or `auto` |

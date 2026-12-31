@@ -496,6 +496,33 @@ def test_ghost_is_hidden_from_eyes():
         assert abs(seen[31] - 3410 * power) <= 10
 
 
+def test_ghost_can_be_tuned():
+    words = array("I", [0] * ghost.LENGTH)
+    glow = bytearray([31] * 154)
+    for tenths in range(1000, 2501, 7):
+        ghost.weave(words, glow, ghost.haunt(0), 1, tenths / 10)
+        ticks = 0
+        for i in range(1, len(words), 2):
+            on, off = (words[i] >> 7 & 0xFFF) + 2, words[i] >> 19
+            assert words[i] >= 0 and on < 4096 and off < 8192
+            ticks += 169 + on + off
+        assert abs(15_000_000 / ticks - tenths / 10) < 0.07, tenths
+
+
+async def test_ghost_tuning_is_live():
+    async def check(box):
+        box.pick("ghost")
+        await asyncio.sleep_ms(200)
+        box.command({"ghost_hz": 125})
+        await asyncio.sleep_ms(200)
+        assert box.current == "ghost" and box.hw.streaming and box.status()["ghost_hz"] == 125
+        assert abs(15_000_000 / sum(unweave(box.hw.streams[-1])[1]) - 125) < 0.05
+        assert box_module.Box(FakeHardware(), settings).ghost_hz == 125  # it's saved
+        box.command({"ghost_hz": ghost.USUAL})
+
+    await running(new_box(), check)
+
+
 def test_ghost_words():
     assert ghost.split("look closer") == ["look", "closer"]
     assert ghost.split(" I am  here ") == ["I", "am", "here"]
@@ -604,7 +631,7 @@ async def test_every_mode_draws():
 def test_bad_commands():
     box = new_box()
     for bad in ([], {"nope": 1}, {"mode": "x"}, {"brightness": 9}, {"timer": 0}, {"timer": "5"},
-                {"say": "x", "times": "y"}, {"ghost": 5}):
+                {"say": "x", "times": "y"}, {"ghost": 5}, {"ghost_hz": 60}, {"ghost_hz": 251}, {"ghost_hz": "120"}, {"ghost_hz": True}):
         try:
             box.command(bad)
         except ValueError:
