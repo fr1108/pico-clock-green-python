@@ -37,6 +37,7 @@ class Chip:
         self.busy = 0.1
         self.stuck = False
         self.dead_after = None
+        self.closed = ()  # tables that never open
 
     def read(self, at, size):
         if at == 0x180000FC:
@@ -62,9 +63,12 @@ class Chip:
 
     def table(self, d11, number, first, out):
         assert d11 == D11 and number != 0x21 and first + len(out) // 4 <= 1024
-        if self.interrupted() or self.dead_after is not None and self.packets > self.dead_after:
+        if number in self.closed or self.interrupted() or self.dead_after is not None and self.packets > self.dead_after:
             return False
         for i in range(len(out) // 4):
+            if number in (0x50, 0x51):  # one that isn't there, and one that's really another
+                struct.pack_into("<I", out, i * 4, 0 if number == 0x50 else 3 << 10 | first + i)
+                continue
             live = number == 0x30 and 64 <= first + i < 128
             struct.pack_into("<I", out, i * 4, self.packets if live else (0 if self.stuck else number << 10) | first + i)
         return True
@@ -186,11 +190,31 @@ chip = sys.modules["radio"] = Chip()
 log = run(radio_probe.survey, "survey.log")
 found = [line.split(":")[0] for line in log.split("\n") if line.split(" ")[0] == "table"]
 assert found == ["table 30 %x" % i for i in range(64, 128)], found
-assert "RESULT" in log
+assert "RESULT: survey finished, and every table it tried was read" in log
+assert "read in full: 127 of 128" in log and "NOT TRIED, or not finished: 21\n" in log, log
+assert "so may not exist: 50\n" in log and "so may not exist: 51=3\n" in log, log
 assert os.stat("survey.map")[6] == 128 * 256 * 4
 with open("survey.map", "rb") as f:
     f.seek((5 * 256 + 9) * 4)
     assert struct.unpack("<I", f.read(4))[0] == 5 << 10 | 9
+
+# A table that can't be read is never passed off as one where nothing changes
+chip = sys.modules["radio"] = Chip()
+chip.closed = (0x30, 0x7F)
+log = run(radio_probe.survey, "survey.log")
+assert "RESULT: survey finished, but 8 blocks weren't read properly" in log, log
+assert "read in full: 125 of 128" in log and "): 30 from" not in log
+assert "NOT READ, looks that worked out of 6: 30 from 0 (0), 30 from 40 (0)" in log and "7f from c0 (0)\n" in log, log
+assert "NOT TRIED, or not finished: 21\n" in log
+with open("survey.map", "rb") as f:
+    f.seek(0x30 * 256 * 4)
+    assert struct.unpack("<I", f.read(4))[0] == radio_probe.UNREAD
+assert os.stat("survey.map")[6] == 128 * 256 * 4
+chip = sys.modules["radio"] = Chip()
+chip.closed = range(3, 128)
+log = run(radio_probe.survey, "survey.log")
+assert "STOPPED: only 3 of tables 0 to 8 could be read" in log and "RESULT" not in log, log
+assert "3 from 0 (0)" in log and "not finished: 9 a b" in log, log
 
 # It notices if it isn't choosing between tables after all, which is what went wrong at first
 chip = sys.modules["radio"] = Chip()

@@ -24,8 +24,11 @@ do outlasts a restart. Both stop at the first sign of trouble, and restart the b
 finish, or if they get stuck for eight seconds. They leave survey.log, survey.map, walk.log and
 walk.bin on the box.
 
-survey.map is the first 256 entries of each table from 0 to 127, 4 bytes each. walk.bin is a series of records: a byte for the
-phase, counting from 0, a byte for which source (255 for signal strength), the time in ms
+survey.log ends by listing the tables that couldn't be read, or that may not exist, because
+finding nothing in those means nothing. survey.map is the first 256 entries of each table from
+0 to 127, 4 bytes each, with deadbeef for any that weren't read.
+
+walk.bin is a series of records: a byte for the phase, counting from 0, a byte for which source (255 for signal strength), the time in ms
 (4 bytes), then the readings. Signal strength is one signed byte of dBm.
 """
 import gc
@@ -35,6 +38,8 @@ import time
 PHASES = (("SIT", 20), ("Walk", 20), ("SIT", 20), ("Walk", 20))  # seconds; words must fit the display
 WIDTHS = {"table": 4, "reg": 2}
 BLOCK = 64  # entries read at a time
+LOOKS = 6  # at each block
+UNREAD = 0xDEADBEEF  # in survey.map
 
 EROM_POINTER = 0x180000FC
 D11 = 0x812  # the 802.11 core's part number
@@ -129,9 +134,11 @@ class Probe:
         return None
 
     def look(self, source, times):
-        """The numbers from several looks, each just after a packet."""
+        """The numbers from several looks, each just after a packet. Fewer if too many fail."""
         looks = []
-        for _ in range(times):
+        for _ in range(2 * times):
+            if len(looks) == times:
+                break
             self.nudge()
             time.sleep_ms(5)
             got = self.get(source)
@@ -155,31 +162,66 @@ class Probe:
     def survey(self, tables_out):
         self.check_strength()
         self.log("tables that change:")
-        firsts = set()
-        for number in range(TABLES):
-            for first in range(0, DEEP, BLOCK):
-                looks = () if number in SKIP else self.report("table", number, first, 6)
-                got = struct.pack("<%dI" % BLOCK, *looks[0]) if looks else bytes(4 * BLOCK)
-                tables_out.write(got)
-                if not first:
-                    firsts.add(got)
-            if number == 8:
-                # Tables 0, 1, 2 and 7 are known to be in use and to differ
-                if len(firsts) < 4:
-                    raise Stop("the tables all look the same, so they aren't being read")
-                self.log("tables 0 to 8 have %d different contents" % len(firsts))
-            if number % 16 == 15 and self.strength() is None:
-                raise Stop("the signal strength stopped")
-        self.log("different tables: %d" % len(firsts))
-        self.log("RESULT: survey finished")
+        contents = {}  # the start of each table, and the first table it was seen in
+        whole = []  # tables read in full, as many times as intended
+        unread = []  # (table, first entry, looks that worked)
+        blank = []
+        same = []
+        done = 0  # tables that have been gone right through
+        try:
+            for number in range(TABLES):
+                if number in SKIP:
+                    done += 1
+                    tables_out.write(struct.pack("<I", UNREAD) * DEEP)
+                    continue
+                values = set()
+                missed = len(unread)
+                for first in range(0, DEEP, BLOCK):
+                    looks = self.report("table", number, first, LOOKS)
+                    if len(looks) < LOOKS:
+                        unread.append((number, first, len(looks)))
+                    if not looks:
+                        tables_out.write(struct.pack("<I", UNREAD) * BLOCK)
+                        continue
+                    got = struct.pack("<%dI" % BLOCK, *looks[0])
+                    tables_out.write(got)
+                    for look in looks:
+                        values.update(look)
+                    if not first:
+                        twin = contents.setdefault(got, number)
+                done += 1
+                if len(unread) == missed:
+                    whole.append(number)
+                    if len(values) == 1:
+                        blank.append(number)
+                    elif twin != number:
+                        same.append((number, twin))
+                if number == 8:
+                    # Tables 0, 1, 2 and 7 are known to be in use and to differ
+                    if len(whole) < 4:
+                        raise Stop("only %d of tables 0 to 8 could be read" % len(whole))
+                    if len(contents) < 4:
+                        raise Stop("the tables all look the same, so they aren't being read")
+                    self.log("tables 0 to 8 have %d different contents" % len(contents))
+                if number % 16 == 15 and self.strength() is None:
+                    raise Stop("the signal strength stopped")
+        finally:  # so that a survey that stops early says what it missed, too
+            self.log("read in full: %d of %d tables, first %d entries only" % (len(whole), TABLES, DEEP))
+            self.log("NOT READ, looks that worked out of %d: %s" % (
+                LOOKS, ", ".join("%x from %x (%d)" % u for u in unread) or "none"))
+            self.log("NOT TRIED, or not finished: " + " ".join("%x" % n for n in range(TABLES) if n in SKIP or n >= done))
+            self.log("one value throughout, so may not exist: " + (" ".join("%x" % n for n in blank) or "none"))
+            self.log("start the same as an earlier table, so may not exist: " + (
+                " ".join("%x=%x" % pair for pair in same) or "none"))
+        if unread:
+            self.log("RESULT: survey finished, but %d blocks weren't read properly" % len(unread))
+        else:
+            self.log("RESULT: survey finished, and every table it tried was read")
 
     def report(self, what, number, first, times):
         """Log the entries of one block that change, with their values."""
         looks = self.look((what, number, first, BLOCK), times)
-        if len(looks) < 2:
-            self.log("%s %x from %x: couldn't be read" % (what, number, first))
-            return looks
-        for i in changes(looks):
+        for i in changes(looks) if looks else ():
             self.log("%s %x %x: %s" % (what, number, first + i, " ".join("%x" % look[i] for look in looks)))
         return looks
 
