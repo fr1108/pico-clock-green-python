@@ -184,6 +184,12 @@ with open("survey.map", "rb") as f:
     f.seek((5 * 1024 + 9) * 4)
     assert struct.unpack("<I", f.read(4))[0] == 5 << 10 | 9
 
+# The first firmware with `radio` couldn't read shared memory
+chip = sys.modules["radio"] = Module(read=chip.read, phy=chip.phy, table=chip.table)
+chip.packets = 0
+log = run(radio_probe.survey, "survey.log")
+assert "RESULT" in log and "too old" in log and "shm 0" not in log
+
 # The walk records what it's told to
 chip = sys.modules["radio"] = Chip()
 sources = [("table", 30, 64, 64), ("reg", 0, 0x120, 8), ("shm", 0, 0x840, 2)]

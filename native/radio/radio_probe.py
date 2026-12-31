@@ -154,7 +154,9 @@ class Probe:
         for first in range(0, 0x1000, BLOCK):
             self.report("reg", 0, first, 12)
         self.log("shared memory that changes:")
-        for first in range(0, SHM_BYTES, 4 * BLOCK):
+        if not hasattr(self.radio, "shm"):
+            self.log("skipped, because this firmware is too old to read it")
+        for first in range(0, SHM_BYTES if hasattr(self.radio, "shm") else 0, 4 * BLOCK):
             self.report("shm", 0, first, 12)
         self.log("tables that change:")
         for number in range(64):
