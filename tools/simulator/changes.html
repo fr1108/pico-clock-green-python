@@ -22,12 +22,12 @@ button{font:inherit;color:inherit;cursor:pointer;border:0}
 #bar button[aria-pressed=true]{background:#260d07;color:#fff}
 #floor{background:#ffd9c7;padding:26px 0 48px}
 #picks{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:18px}
-#picks p{flex:1 1 300px}
+#picks p{flex:1 1 300px;max-width:none}
 #copy{min-height:44px;padding:6px 15px;border-radius:8px;background:#260d07;color:#fff}#copy:disabled{opacity:.45;cursor:default}
-ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:14px}
+ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(max(150px,22%),1fr));gap:14px}
 li{position:relative;background:#fff;border-radius:10px;overflow:hidden}
 li.on{outline:4px solid #260d07}
-.play{display:block;width:100%;height:100%;padding:0;background:none;text-align:start}
+.play{display:flex;flex-direction:column;width:100%;height:100%;padding:0;background:none;text-align:start}
 .play canvas{border-radius:0}
 .play span{display:block;padding:8px 52px 12px 12px;font-size:15px;line-height:1.35}.play b{display:block;font-size:17px}
 .star{position:absolute;right:2px;bottom:4px;width:46px;height:46px;background:none;padding:10px}
