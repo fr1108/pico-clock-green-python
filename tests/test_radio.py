@@ -3,35 +3,39 @@ from the top folder:
 
     micropython tests/test_radio.py
 """
+import os
 import sys
 
-sys.path[:0] = [".", "tests", "native/radio"]
-import io
-import math
+here = os.getcwd()  # the test moves elsewhere, for the files it writes
+sys.path[:0] = [here, here + "/tests", here + "/native/radio"]
 import random
 import struct
+import time
 
 import radio_probe
 from fake import FakeHardware
-from radio_probe import LCN, compare, cores
+from ledbox.display import WIDTH
+from ledbox.font import render
+from radio_probe import PORTS, changes, cores
 
 EROM = 0x18109000
 D11 = 0x18001000
+FOLDER = "/tmp/ledbox-radio"
 
 
-class FakeChip:
-    """An LCN-style PHY with fixed tables and, if asked, a channel estimate in table 30."""
+class Chip:
+    """Table 30 from entry 64, register 0x123 and shared memory 0x840 change with packets."""
 
-    def __init__(self, estimate=True, kind=12, busy=0):
-        self.estimate, self.kind, self.busy = estimate, kind, busy
+    list = (
+        0x4BF80001, 0x2A004201, 0x18000005, 0x180010C5,  # chipcommon, and its wrapper
+        0x4BF81201, 0x22084411, 0x00000003, 0x18001005, 0x181010C5,
+        0x4BF82901, 0x1C004201, 0x1800203D, 0x00002000, 0x181020C5, 0xF,
+    )
+
+    def __init__(self):
         self.packets = 0
-        self.strength = -50
-        self.shown = []
-        self.list = (
-            0x4BF80001, 0x2A004201, 0x18000005, 0x180010C5,  # chipcommon, and its wrapper
-            0x4BF81201, 0x22084411, 0x00000003, 0x18001005, 0x181010C5,
-            0x4BF82901, 0x1C004201, 0x1800203D, 0x00002000, 0x181020C5, 0xF,
-        )
+        self.busy = 0.1
+        self.dead_after = None
 
     def read(self, at, size):
         if at == 0x180000FC:
@@ -40,87 +44,34 @@ class FakeChip:
             return 0x1545A9AF
         if at == D11 + 0x3E0:
             assert size == 2
-            return self.kind << 8 | 1
+            return 0xDC00
         return self.list[(at - EROM) // 4]
 
-    def phy(self, d11, reg):
-        assert d11 == D11
-        return reg * 7 & 0xFFFF
+    def interrupted(self):
+        return random.random() < self.busy
 
-    def entry(self, number, i):
-        if self.estimate and number == 30:
-            if 27 <= i <= 37 or i == 0:
-                return 0
-            a = i / 9 + self.packets
-            return (int(900 * math.cos(a)) & 0xFFFF) << 16 | int(900 * math.sin(a)) & 0xFFFF
-        if number == 40:  # a counter, which isn't a channel estimate
-            return self.packets if i < 2 else i
-        return number * 1000 + i if number < 24 else 0
+    def phy(self, d11, reg):
+        assert d11 == D11 and 0 <= reg < 0x1000
+        if random.random() < self.busy / 100:
+            return None
+        return self.packets & 0xFFFF if reg == 0x123 else reg
 
     def table(self, d11, ports, number, first, out):
-        assert d11 == D11 and ports == LCN
-        if random.random() < self.busy:
+        assert d11 == D11 and ports == PORTS and first + len(out) // 4 <= 1024
+        if self.interrupted() or self.dead_after is not None and self.packets > self.dead_after:
             return False
         for i in range(len(out) // 4):
-            struct.pack_into("<I", out, i * 4, self.entry(number, first + i))
+            live = number == 30 and 64 <= first + i < 128
+            struct.pack_into("<I", out, i * 4, self.packets if live else number << 10 | first + i)
         return True
 
-    def nudge(self):
-        self.packets += 1
-
-    def show(self, word):
-        self.shown.append(word)
-
-    def ioctl(self, command, buf):
-        value = self.strength + random.randint(-3, 3) * (self.shown[-1:] == ["WALK"])
-        struct.pack_into("<i", buf, 0, value)
-
-
-def run(chip):
-    lines, out = [], io.BytesIO()
-    radio_probe.Probe(chip, chip, chip.nudge, chip.show, lines.append).run(out, (("STILL", 1), ("WALK", 1)))
-    return lines, out.getvalue()
-
-
-def records(data):
-    at = 0
-    while at < len(data):
-        walking, table, ms = struct.unpack_from("<BBI", data, at)
-        size = 1 if table == 255 else 256
-        yield walking, table, ms, data[at + 6 : at + 6 + size]
-        at += 6 + size
-
-
-# Every part's own registers are found, and not the wrappers that come after them
-assert cores(FakeChip().read) == [(0x800, 0x18000000), (0x812, D11), (0x829, 0x18002000)]
-assert cores(lambda at, size: 0xFFFFFFFF) == []
-
-# A channel estimate has a gap in the middle of its table
-chip = FakeChip()
-looks = []
-for _ in range(6):
-    chip.nudge()
-    t = bytearray(256)
-    chip.table(D11, LCN, 30, 0, t)
-    looks.append(t)
-assert compare(looks) == (52, 11), compare(looks)
-assert compare([bytes(256)] * 6) == (0, 64)
-
-# It's found and recorded, even with the firmware getting in the way
-lines, data = run(FakeChip(busy=0.2))
-assert lines[-1].startswith("RESULT: tables [30] change"), lines
-got = list(records(data))
-assert {(w, t) for w, t, _, _ in got} == {(0, 30), (1, 30), (0, 255), (1, 255)}
-assert any("walking" in line for line in lines)
-
-# No estimate, a PHY nobody has described, or no answer: say so, and still record the strength
-for chip in (FakeChip(estimate=False), FakeChip(kind=3), FakeChip(busy=1)):
-    lines, data = run(chip)
-    assert lines[-1].startswith("RESULT: no channel estimate"), lines
-    assert {t for _, t, _, _ in records(data)} == {255}
-    assert any(line.startswith("reg 010:") for line in lines)
-
-# All of it, as it runs on the box, with the real display code
+    def shm(self, d11, first, out):
+        assert d11 == D11 and first % 4 == 0
+        if self.interrupted():
+            return False
+        for i in range(0, len(out), 4):
+            struct.pack_into("<I", out, i, self.packets if first + i == 0x840 else 7)
+        return True
 
 
 class Module:
@@ -129,11 +80,12 @@ class Module:
             setattr(self, name, value)
 
 
-class Wlan(FakeChip):
+class Wlan:
     PM_NONE = 0
+    good = True
 
     def __init__(self, itf):
-        super().__init__()
+        pass
 
     def active(self, on):
         pass
@@ -145,37 +97,127 @@ class Wlan(FakeChip):
         assert pm == self.PM_NONE
 
     def ifconfig(self):
-        return ("192.168.1.2", "255.255.255.0", "127.0.0.1", "127.0.0.1")
+        return ("192.168.1.2", "255.255.255.0", "192.168.1.1", "192.168.1.1")
+
+    def status(self, what):
+        assert what == "rssi"
+        return random.randint(-55, -50) if Wlan.good else 0
+
+
+class Socket:
+    def sendto(self, data, to):
+        chip.packets += 1
+
+
+class Counter:
+    """Stands in for the display's interrupt."""
+
+    running = True
+
+    def __getitem__(self, i):
+        return time.ticks_us() if Counter.running else 0
+
+
+class Clock:
+    """`time`, with the long waits cut short."""
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def sleep_ms(self, ms):
+        time.sleep_ms(ms if ms < 40 else 40)
+
+    def sleep(self, s):
+        pass
 
 
 class Box(FakeHardware):
-    def __init__(self):
-        super().__init__()
-        boxes.append(self)
+    pass
 
 
-boxes, resets = [], []
-chip = FakeChip()
-real_table = chip.table
-
-
-def table(*args):
-    chip.nudge()  # here a packet is a real one, sent to this computer
-    assert any(boxes[0].rows)  # there's a word on the display
-    return real_table(*args)
-
-
-chip.table = table
+resets = []
+hw = Module(Hardware=Box, _state=Counter())
 sys.modules["machine"] = Module(reset=lambda: resets.append(1))
 sys.modules["network"] = Module(WLAN=Wlan, STA_IF=0)
-sys.modules["radio"] = chip
-sys.modules["ledbox.hw"] = Module(Hardware=Box)
-radio_probe.LOG, radio_probe.DATA = "/tmp/ledbox-radio.log", "/tmp/ledbox-radio.bin"
-radio_probe.PHASES = (("STILL", 1), ("WALK", 1))
-radio_probe.run()
-with open(radio_probe.LOG) as f:
-    log = f.read()
-assert "FAILED" not in log and "RESULT: tables [30] change" in log, log
-assert resets == [1]
+sys.modules["ledbox.hw"] = hw
+import ledbox
+
+ledbox.hw = hw
+sys.modules["socket"] = Module(
+    AF_INET=0, SOCK_DGRAM=0, socket=lambda *a: Socket(), getaddrinfo=lambda host, port: [(0, 0, 0, "", (host, port))]
+)
+radio_probe.time = Clock()
+radio_probe.PHASES = (("SIT", 2), ("Walk", 2))
+try:
+    os.mkdir(FOLDER)
+except OSError:
+    pass
+os.chdir(FOLDER)
+
+
+def run(work, name):
+    """The log, after a run of the real thing on a new chip."""
+    before = len(resets)
+    work()
+    assert len(resets) == before + 1
+    assert radio_probe._hw is not None  # or the display would stop at the next collection
+    assert any(radio_probe._hw.rows)
+    with open(name) as f:
+        return f.read()
+
+
+# Every part's own registers are found, and not the wrappers that come after them
+assert cores(Chip().read) == [(0x800, 0x18000000), (0x812, D11), (0x829, 0x18002000)]
+assert cores(lambda at, size: 0xFFFFFFFF) == []
+assert changes([(1, 2, 3), (1, 5, 3), (1, 2, 4)]) == [1, 2]
+for word in ("WIFI", "WAIT", "SET", "SIT", "Walk", "END", "BAD"):
+    assert len(render(word)) <= WIDTH, word
+
+# The survey finds what changes, wherever it is, and nothing else
+chip = sys.modules["radio"] = Chip()
+log = run(radio_probe.survey, "survey.log")
+found = [line.split(":")[0] for line in log.split("\n") if line.split(" ")[0] in ("reg", "shm", "table")]
+assert found == ["reg 0 123", "shm 0 840"] + ["table 30 %x" % i for i in range(64, 128)], found
+assert "RESULT" in log
+assert os.stat("survey.map")[6] == 64 * 1024 * 4
+with open("survey.map", "rb") as f:
+    f.seek((5 * 1024 + 9) * 4)
+    assert struct.unpack("<I", f.read(4))[0] == 5 << 10 | 9
+
+# The walk records what it's told to
+chip = sys.modules["radio"] = Chip()
+sources = [("table", 30, 64, 64), ("reg", 0, 0x120, 8), ("shm", 0, 0x840, 2)]
+log = run(lambda: radio_probe.walk(sources), "walk.log")
+assert "RESULT" in log and "SIT: strength -5" in log and "Walk: strength -5" in log, log
+with open("walk.bin", "rb") as f:
+    data = f.read()
+at, seen = 0, set()
+while at < len(data):
+    phase, which, ms = struct.unpack_from("<BBI", data, at)
+    at += 6 + {0: 256, 1: 16, 2: 8, 255: 1}[which]
+    seen.add((phase, which))
+assert at == len(data)
+assert seen == {(p, w) for p in (0, 1) for w in (0, 1, 2, 255)}
+
+# It stops, and says so, rather than record nothing
+
+
+def stopped(why):
+    global chip
+    chip = sys.modules["radio"] = Chip()
+    log = run(lambda: radio_probe.walk([("table", 30, 0, 64)]), "walk.log")
+    assert "STOPPED: " + why in log and "RESULT" not in log, log
+
+
+Wlan.good = False
+stopped("signal strength can't be read")
+Wlan.good = True
+Counter.running = False
+stopped("the display isn't running")
+Counter.running = True
+real, Chip.table = Chip.table, lambda *a: False
+stopped("can't read")
+Chip.table = lambda self, *a: self.packets < 52 and real(self, *a)  # fails once under way
+stopped("too few readings")
 
 print("ok")

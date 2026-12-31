@@ -159,21 +159,23 @@ GitHub within 15 minutes, the box goes back to the version before and waits for 
 
 ## Sensing people with the Wi-Fi chip
 
-An experiment, and **not yet run on a real box**. People moving about change how Wi-Fi reaches the box.
+An experiment. Reading the chip works on a real box, but nothing that follows people has been found yet. People moving about change how Wi-Fi reaches the box.
 The Wi-Fi chip works out how, for each of about 52 frequencies, to decode every packet, but its firmware
 doesn't pass that on. This looks for it in the chip's own registers. It needs a Pico 2 W with
 firmware from `native/build.sh`, as for the stories.
 
 ```
-mpremote exec "import radio_probe; radio_probe.run()"
-mpremote cp :radio.log :radio.bin .
+mpremote exec "import radio_probe; radio_probe.survey()"
+mpremote exec "import radio_probe; radio_probe.walk()"
+mpremote cp :survey.log :survey.map :walk.log :walk.bin .
 ```
 
-It takes about two minutes. The display says when to stand `STILL` and when to `WALK` about. Nothing
-it does to the chip outlasts a restart, and it restarts the box when it finishes. If the box stops
-responding, unplug it and plug it in again.
+The survey takes about two minutes and needs nobody there. For the walk, `SIT` still or `Walk`
+about when the display says so; it records the signal strength and anything the survey found that
+you pass to it. Nothing they do to the chip outlasts a restart, and each restarts the box when it
+finishes. If the box stops responding, unplug it and plug it in again.
 
-`radio.log` says whether anything was found. `native/radio/radio_probe.py` explains the rest.
+`native/radio/radio_probe.py` explains the rest.
 
 ## Without Wi-Fi
 

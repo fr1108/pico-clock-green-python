@@ -5,17 +5,23 @@
 //     radio.phy(d11, register)           -> a register of the radio's signal processor (PHY)
 //     radio.table(d11, ports, id, first, out)
 //                                        fills `out`, 4 bytes an entry, from a PHY table
+//     radio.shm(d11, first, out)         fills `out` from the 802.11 core's shared memory,
+//                                        starting at byte `first`
 //
 // `d11` is the address of the chip's 802.11 core and `ports` is the PHY's (table address,
 // data high, data low) registers. The PHY is reached through one address and one data
 // register, which the chip's own firmware uses too. So `phy` and `table` put the address
-// back afterwards, and return None or False if the firmware used it in the middle.
+// back afterwards, and return None or False if the firmware used it in the middle. Shared
+// memory works the same way, through a pair of registers of its own.
 #include "py/runtime.h"
 
 #if MICROPY_PY_NETWORK_CYW43
 #include "lib/cyw43-driver/src/cyw43.h"
 
 #define PHY_ADDR 0x3FC // 16 bits, with the 16 bits of data straight after
+#define OBJ_ADDR 0x160 // 32 bits each
+#define OBJ_DATA 0x164
+#define OBJ_SHM 0x10000
 #define MAX_ENTRIES 128 // about 4 ms, with Wi-Fi traffic held up meanwhile
 
 static void enter(void) {
@@ -125,11 +131,43 @@ static mp_obj_t radio_table(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(radio_table_obj, 5, 5, radio_table);
 
+static mp_obj_t radio_shm(mp_obj_t d11_in, mp_obj_t first_in, mp_obj_t out_in) {
+    uint32_t d11 = mp_obj_get_int_truncated(d11_in);
+    mp_int_t first = mp_obj_get_int(first_in);
+    mp_buffer_info_t out;
+    mp_get_buffer_raise(out_in, &out, MP_BUFFER_WRITE);
+    size_t n = out.len / 4;
+    if (first < 0 || first & 3 || n > MAX_ENTRIES || first + 4 * n > 0x10000) {
+        mp_raise_ValueError(NULL);
+    }
+    uint8_t *to = out.buf;
+    bool ok = true;
+    enter();
+    uint32_t before = read32(d11 + OBJ_ADDR);
+    for (size_t i = 0; ok && i < n; i++) {
+        uint32_t at = OBJ_SHM | (first / 4 + i);
+        cyw43_ll_write_backplane_reg(&cyw43_state.cyw43_ll, d11 + OBJ_ADDR, at);
+        uint32_t word = read32(d11 + OBJ_DATA), now = read32(d11 + OBJ_ADDR);
+        ok = now == at;
+        if (!ok) {
+            before = now;
+        }
+        for (int b = 0; b < 32; b += 8) {
+            *to++ = word >> b;
+        }
+    }
+    cyw43_ll_write_backplane_reg(&cyw43_state.cyw43_ll, d11 + OBJ_ADDR, before);
+    leave();
+    return mp_obj_new_bool(ok);
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(radio_shm_obj, radio_shm);
+
 static const mp_rom_map_elem_t globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_radio) },
     { MP_ROM_QSTR(MP_QSTR_read), MP_ROM_PTR(&radio_read_obj) },
     { MP_ROM_QSTR(MP_QSTR_phy), MP_ROM_PTR(&radio_phy_obj) },
     { MP_ROM_QSTR(MP_QSTR_table), MP_ROM_PTR(&radio_table_obj) },
+    { MP_ROM_QSTR(MP_QSTR_shm), MP_ROM_PTR(&radio_shm_obj) },
 };
 static MP_DEFINE_CONST_DICT(globals, globals_table);
 
