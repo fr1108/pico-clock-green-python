@@ -1,6 +1,7 @@
 """Runs the real box code in a browser, with JavaScript standing in for the hardware."""
 import asyncio
 import json
+import random
 import time
 from array import array
 
@@ -25,7 +26,7 @@ box_module.time = modes.time = eggs.time = LocalTime()
 
 class Hardware:
     def __init__(self):
-        self.rows = array("I", [0] * 8)
+        self.rows = array("I", [0] * 24)
 
     def brightness(self, level):
         js.setLevel(level)
@@ -43,7 +44,7 @@ class Hardware:
         pass
 
     def temperature(self):
-        return 21.0
+        return js.temperature()
 
 
 async def draw(rows):
@@ -56,6 +57,7 @@ async def draw(rows):
         await asyncio.sleep_ms(10)
 
 
+random.seed(int(time.time() * 1000) & 0x3FFFFFFF)  # a browser starts the same way every time
 hw = Hardware()
 box = box_module.Box(hw, settings)
 
@@ -67,6 +69,20 @@ def command(text):
     except Exception as e:
         return json.dumps({"error": str(e)})
     return json.dumps(box.status())
+
+
+def speed(pixels):
+    """Change the scrolling speed, in pixels a second."""
+    box.display.set_speed(pixels)
+
+
+def story():
+    tale = box.modes["story"]
+    return json.dumps({
+        "looking": tale.looking, "text": tale.told if tale.looking else tale.text,
+        "stage": tale.stage, "layer": tale.layer, "at": tale.at,
+        "word": tale.word, "chance": tale.chance, "rivals": tale.rivals,
+    })
 
 
 asyncio.create_task(box.run(draw(hw.rows)))

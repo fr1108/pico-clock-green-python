@@ -2,8 +2,11 @@
 
 The LEDs are a multiplexed 8-row matrix: two SM16106 shift registers hold one row
 of 32 columns and an SM5166P picks which row is lit. A hard timer interrupt sends
-the next row every millisecond, so the picture stays steady while Python is busy
+the next row every 200 microseconds, so the picture stays steady while Python is busy
 fetching data. Brightness is PWM on the drivers' output-enable pin.
+
+Each LED has 8 levels. The picture is sent as three planes, one per bit of the level, and
+in every 7 passes the planes are lit 1, 2 and 4 times. All 7 take 11.2 ms, too fast to see.
 """
 import sys
 import time
@@ -12,6 +15,9 @@ from array import array
 import machine
 import micropython
 from machine import ADC, PWM, Pin, SoftI2C, Timer
+
+ROW_US = 200
+PWM_HZ = 20_000  # a whole number of pulses per row, or some rows would be brighter
 
 SDI, CLK, LE, OE = 11, 10, 12, 13
 A0, A1, A2 = 16, 18, 22
@@ -24,13 +30,35 @@ DS3231 = 0x68
 micropython.alloc_emergency_exception_buf(100)
 
 
+# Three planes of 8 rows, dimmest first; bit N of a row is column N.
+_rows = array("I", [0] * 24)
+# The registers that set and clear pins, then the routine's own counter.
+_state = array(
+    "I",
+    (0xD0000018, 0xD0000020, 0) if "RP2350" in sys.implementation._machine
+    else (0xD0000014, 0xD0000018, 0),
+)
+
+
 @micropython.viper
-def _next_row(state: ptr32, rows: ptr32):
+def _next_row(timer):
+    # Called straight from the interrupt, thousands of times a second: going through a
+    # method instead takes several times as long.
+    state = ptr32(_state)
+    rows = ptr32(_rows)
     set_ = ptr32(state[0])
     clr = ptr32(state[1])
-    row = (state[2] + 1) & 7
-    state[2] = row
-    bits = rows[row]
+    step = state[2] + 1  # 7 passes of 8 rows
+    if step >= 56:
+        step = 0
+    state[2] = step
+    row = step & 7
+    if step & 8 == 0:  # passes 0, 2, 4 and 6
+        bits = rows[row + 16]
+    elif step >> 3 == 3:
+        bits = rows[row]
+    else:
+        bits = rows[row + 8]
     sdi = 1 << 11
     clk = 1 << 10
     for _ in range(32):
@@ -53,23 +81,16 @@ class Hardware:
     def __init__(self):
         for pin in (SDI, CLK, LE, A0, A1, A2):
             Pin(pin, Pin.OUT, value=0)
-        self._oe = PWM(Pin(OE), freq=10_000, duty_u16=65535)  # active low: dark
+        self._oe = PWM(Pin(OE), freq=PWM_HZ, duty_u16=65535)  # active low: dark
         self._buzzer = Pin(BUZZER, Pin.OUT, value=0)
         self._buttons = [Pin(p, Pin.IN, Pin.PULL_UP) for p in BUTTONS]
         self._light = ADC(LIGHT_SENSOR)
         self._i2c = SoftI2C(scl=Pin(SCL), sda=Pin(SDA), freq=100_000)
 
-        # One word per row; bit N is column N.
-        self.rows = array("I", [0] * 8)
-        rp2350 = "RP2350" in sys.implementation._machine
-        self._state = array(
-            "I",
-            (0xD0000018, 0xD0000020, 0) if rp2350 else (0xD0000014, 0xD0000018, 0),
+        self.rows = _rows
+        self._timer = Timer(
+            period=ROW_US, tick_hz=1_000_000, mode=Timer.PERIODIC, callback=_next_row, hard=True
         )
-        self._timer = Timer(period=1, mode=Timer.PERIODIC, callback=self._tick, hard=True)
-
-    def _tick(self, _):
-        _next_row(self._state, self.rows)
 
     def brightness(self, level):
         """0 (off) to 1 (full)."""

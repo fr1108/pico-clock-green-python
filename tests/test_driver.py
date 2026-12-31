@@ -45,12 +45,18 @@ scope = {"ptr32": lambda x: registers.get(x, x) if isinstance(x, int) else x}
 exec(routine, scope)
 
 rows = [0x00000001, 0x80000000, 0x00FFFFFC, 0x00AAAAA8, 0, 0xFFFFFFFF, 0x00800004, 0x12345678]
+rows += [r ^ 0xFF for r in rows] + [r ^ 0xFF00 for r in rows]
 state = [1, 2, 0]
-seen = set()
-for _ in range(16):
-    scope["_next_row"](state, rows)
+scope.update(_state=state, _rows=rows)
+lit = [[0] * 32 for _ in range(8)]
+for _ in range(56 * 2):
+    scope["_next_row"](None)
     # The first bit clocked in is column 0, as in Waveshare's wiring.
-    assert board.latched == [rows[board.row()] >> col & 1 for col in range(32)]
-    seen.add(board.row())
-assert seen == set(range(8))
+    now = board.row()
+    assert board.latched in [[rows[now + p] >> col & 1 for col in range(32)] for p in (0, 8, 16)]
+    lit[now] = [a + b for a, b in zip(lit[now], board.latched)]
+for row in range(8):  # each LED is lit in proportion to its level
+    for col in range(32):
+        level = sum((rows[row + 8 * p] >> col & 1) << p for p in range(3))
+        assert lit[row][col] == 2 * level, (row, col)
 print("ok   driver")
