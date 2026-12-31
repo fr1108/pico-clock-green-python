@@ -1,7 +1,9 @@
 """Does someone walking through one signal's path change it? For the box and a Wi-Fi box (a router or an
 extender) at opposite ends of a room.
 
-It alternates sitting still and walking, ROUNDS times, when the display says SIT and Walk. About 5 minutes.
+Someone sits still when the display says SIT and walks when it says Walk, once each in ROUNDS rounds. About 5
+minutes. Every other round starts with walking, so that something changing steadily can't pass for a person.
+Two parts in a row can be the same: carry on until the word changes.
 It needs listen.py beside it, firmware with the listening code in its Wi-Fi chip, and path.box: a file with
 the hardware address of the Wi-Fi box to use. It uses no other, because the path would be a different one.
 
@@ -9,7 +11,10 @@ From a computer:
 
     mpremote cp listen.py path.py : + exec "import path; path.run()"
 
-Away from one, copy path_boot.py to the box as boot.py as well. The test then starts by itself the next
+After a YES, path.run(control=True) is the same test with someone sitting still all the way through, whatever
+the display says. It should end in NO. If it doesn't, something other than walking is behind the YES.
+
+Away from a computer, copy path_boot.py to the box as boot.py as well. The test then starts by itself the next
 time the box gets power, and the box goes back to normal afterwards. If the power goes off part way it
 starts again, up to three times.
 
@@ -23,31 +28,54 @@ At the end the display says YES, NO or BAD. path.log says how it went, and path.
 part, time in ms, strength, kind of packet. For up to SHARE seconds, or until both have been fetched, other
 devices on the home network can read them at http://<the box's address>/path.log and /path.csv.
 """
+import gc
 import os
 import time
+from array import array
 
 import radio_probe
 from radio_probe import Stop
 
 ROUNDS, NEEDED, CLEAR = 6, 5, 0.8
-READY, SECONDS = 40, 20
+READY, SECONDS = 60, 20
 SHARE = 600
 SETTLE, WINDOW = 3000, 2000  # ms: ignore the start of each part, while someone gets up or sits down
 BEACON = 0x80
 
 
-def movement(beacons):
-    """The spread of the strength in each window of [(ms since the part began, strength)]."""
-    windows = {}
-    for at, strength in beacons:
-        if at >= SETTLE:
-            windows.setdefault((at - SETTLE) // WINDOW, []).append(strength)
-    return [radio_probe.spread(w)[1] for w in windows.values() if len(w) >= 10]
+class Movement:
+    """The spread of the strength in each window of one part.
+
+    It keeps totals, not readings: thousands of small objects would leave no gap in the memory big enough
+    for anything else.
+    """
+
+    def __init__(self, seconds):
+        size = max(0, 1000 * seconds - SETTLE) // WINDOW + 2
+        self.count, self.total, self.squares = (array("i", [0] * size) for _ in range(3))
+
+    def add(self, at, strength):
+        """A beacon, `at` ms since the part began."""
+        i = (at - SETTLE) // WINDOW
+        if 0 <= i < len(self.count):
+            self.count[i] += 1
+            self.total[i] += strength
+            self.squares[i] += strength * strength
+
+    def spreads(self):
+        return [max(0, q / n - (t / n) ** 2) ** 0.5
+                for n, t, q in zip(self.count, self.total, self.squares) if n >= 10]
+
+
+def walks(number):
+    """Whether part `number` is a walking one: still, walking, walking, still, and round again."""
+    return (number ^ number >> 1) & 1
 
 
 def verdict(parts):
-    """(rounds won by walking, how often a walking window beats a still one, noticed?)"""
-    still, walking = [movement(p) for p in parts[::2]], [movement(p) for p in parts[1::2]]
+    """(rounds won by walking, how often a walking window beats a still one, noticed?), from each part's spreads"""
+    still = [p for i, p in enumerate(parts) if not walks(i)]  # one of each in every round, so they pair up
+    walking = [p for i, p in enumerate(parts) if walks(i)]
     if not all(still) or not all(walking):
         raise Stop("too few beacons to tell")
     won = sum(sum(w) / len(w) > sum(s) / len(s) for s, w in zip(still, walking))
@@ -123,12 +151,15 @@ def work(probe, out, box):
     listener.on(1)
     try:
         for number in range(-1, 2 * ROUNDS):
-            walking = number & 1
+            walking = number >= 0 and walks(number)
             probe.show("SET" if number < 0 else "Walk" if walking else "SIT")
-            beacons, others = [], 0
+            seconds = READY if number < 0 else SECONDS
+            moved, beacons, level, others = Movement(seconds), 0, 0, 0
+            gc.collect()
+            free = gc.mem_free()
             start = time.ticks_ms()
             first = None
-            length = 1000 * (READY if number < 0 else SECONDS)
+            length = 1000 * seconds
             while time.ticks_diff(time.ticks_ms(), start) < length:
                 probe.feed()
                 new, _ = listener.notes()
@@ -139,18 +170,20 @@ def work(probe, out, box):
                     if number >= 0:
                         out.write(b"%d,%d,%d,%d\n" % (number, at, strength, kind))
                     if kind == BEACON:
-                        beacons.append((at, strength))
+                        moved.add(at, strength)
+                        beacons += 1
+                        level += strength
                     else:
                         others += 1
                 time.sleep_ms(20)
-            if len(beacons) < 5 * length // 1000:
-                raise Stop("only %d beacons in %d seconds" % (len(beacons), length // 1000))
+            if beacons < 5 * seconds:
+                raise Stop("only %d beacons in %d seconds" % (beacons, seconds))
             if number >= 0:
-                parts.append(beacons)
-                moved = movement(beacons)
-                probe.log("round %d %s: %d beacons, %.1f dBm, moving about by %.2f; %d other packets" % (
-                    number // 2 + 1, "walking" if walking else "still", len(beacons),
-                    radio_probe.spread([s for _, s in beacons])[0], sum(moved) / max(1, len(moved)), others))
+                spreads = moved.spreads()
+                parts.append(spreads)
+                probe.log("round %d %s: %d beacons, %.1f dBm, moving about by %.2f; %d other packets; %d bytes free" % (
+                    number // 2 + 1, "walking" if walking else "still", beacons, level / beacons,
+                    sum(spreads) / max(1, len(spreads)), others, free))
     finally:
         listener.on(0)
         listener.senders(0)
@@ -166,6 +199,8 @@ def share(probe):
     """Let the results be read over Wi-Fi."""
     import socket
 
+    gc.collect()
+    part = bytearray(1024)
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind(("0.0.0.0", 80))
@@ -188,10 +223,10 @@ def share(probe):
             client.write(b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\n")
             with open(name, "rb") as f:
                 while True:
-                    part = f.read(1024)
-                    if not part:
+                    n = f.readinto(part)
+                    if not n:
                         break
-                    client.write(part)
+                    client.write(memoryview(part)[:n])
                     probe.feed()
             wanted.discard(name)
         except (OSError, IndexError, UnicodeError):
@@ -221,7 +256,7 @@ def finished():
             pass
 
 
-def run():
+def run(control=False):
     try:
         hw = say("JOIN")
         try:
@@ -233,6 +268,8 @@ def run():
 
         def job(probe, out):
             word = "BAD"
+            if control:
+                probe.log("CONTROL: someone sits still all the way through, so this should end in NO")
             try:
                 if isinstance(box, Exception):
                     raise box

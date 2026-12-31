@@ -116,7 +116,7 @@ class Client:
         return self.ask
 
     def write(self, data):
-        self.got += data
+        self.got += bytes(data)
 
     def close(self):
         served.append((self.ask, self.got))
@@ -147,7 +147,7 @@ def run():
 log = run()
 print(log)
 assert "RESULT: it noticed someone walking" in log and joins[-1] == MAC, log
-assert shown == ["SET"] + ["SIT", "Walk"] * 6 + ["YES"], shown
+assert shown == ["SET"] + ["SIT", "Walk", "Walk", "SIT"] * 3 + ["YES"], shown
 assert b"404" in served[0][1] and b"RESULT: it noticed" in served[2][1] and len(served[3][1]) > 10000
 assert os.stat("path.csv")[6] > 10000
 Chip.effect = 0
@@ -161,6 +161,17 @@ assert "can't find the Wi-Fi box" in run() and shown == ["BAD"] and len(joins) =
 W.scan = scan
 W.isconnected = lambda self: joins[-1:] == [None]  # only the router lets it in
 assert "can't join the Wi-Fi box" in run() and shown == ["BAD"], shown
+
+W.isconnected = lambda self: True
+
+# Something that only grows, such as drift, isn't someone walking: neither order wins every round
+growing = [[1 + i / 10] * 9 for i in range(12)]
+assert path.verdict(growing)[0] == 3 and not path.verdict(growing)[2]
+m = path.Movement(20)
+for i, v in enumerate((-50, -53, -51, -58, -50, -49, -50, -51, -50, -52)):
+    m.add(3000 + 100 * i, v)
+m.add(100, -90)  # still sitting down
+assert len(m.spreads()) == 1 and abs(m.spreads()[0] - radio_probe.spread((-50, -53, -51, -58, -50, -49, -50, -51, -50, -52))[1]) < 1e-3
 
 # Three starts at most, in case the power keeps going
 with open(here + "/native/radio/path_boot.py") as f:
