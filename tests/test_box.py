@@ -14,7 +14,7 @@ from array import array
 
 from fake import FakeHardware
 from ledbox import box as box_module
-from ledbox import eggs, feeds, font, ghost, modes, net, settings, web
+from ledbox import changes2, eggs, feeds, font, ghost, modes, net, settings, web
 
 box_module.STATE_FILE = "/tmp/ledbox-test-state.json"
 try:
@@ -281,6 +281,100 @@ async def test_art_ends_on_the_time():
             assert any(f != plain for f in seen)
     finally:
         modes.time, modes.asyncio = real, asyncio
+
+
+def dots(columns):
+    return bytearray(7 if c >> y & 1 else 0 for y in range(7) for c in columns)
+
+
+def test_changes():
+    """Every frame of each, for all sorts of times. They must begin and end near the plain time."""
+    from ledbox import scenes
+
+    def apart(light, columns):
+        return sum(abs(a - b) for a, b in zip(scenes.levels(light), dots(columns)))
+
+    times = [font.render_time(h, m) for h, m in ((12, 34), (12, 35), (9, 59), (10, 0), (11, 11), (23, 58), (0, 0))]
+    for name, change, length in changes2.CHANGES:
+        assert length <= 4500, name
+        for old, new in zip(times, times[1:] + times[:1]):
+            was = bytes(old), bytes(new)
+            draw = change(old, new)
+            for t in list(range(0, length, 60)) + [length]:
+                light = bytearray(154)
+                draw(t, light)
+                assert len(light) == 154, name
+                if t == 0:
+                    assert apart(light, old) < 80, name
+            assert apart(light, new) < 30, name
+            assert was == (bytes(old), bytes(new)), name
+    assert len(changes2.NAMES) == len(set(changes2.NAMES)) == 30
+
+
+def test_changes_do_not_repeat():
+    deck = changes2.Deck()
+    seen = [deck.deal()[0] for _ in range(600)]
+    n = len(changes2.CHANGES)
+    assert set(seen[:n + 30]) == set(changes2.NAMES)
+    for i in range(len(seen)):
+        assert seen[i] not in seen[i + 1:i + n - 3]
+
+
+async def test_clock_changes():
+    class Clock:
+        minute = 58
+
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+        def localtime(self):
+            return (2026, 6, 1, 14, self.minute, 0, 0, 152)
+
+    def plain(box, minute):
+        want = dots(font.render_time(14, minute))
+        return all((box.hw.rows[p + y + 1] >> (x + 2) & 1) == (want[y * 22 + x] > 0)
+                   for p in (0, 8, 16) for y in range(7) for x in range(22))
+
+    dealt = []
+
+    def quick(old, new):
+        def draw(t, light):
+            light[0] = 255
+
+        dealt.append((bytes(old), bytes(new)))
+        return draw
+
+    async def check(box):
+        clock = box.modes["clock"]
+        clock.READ_MS = 100
+        clock._deck.deal = lambda: ("quick", quick, 300)
+        box.pick("clock")
+        await asyncio.sleep_ms(150)
+        assert plain(box, 58) and not dealt  # nothing to change from when it's first switched on
+        modes.time.minute = 59
+        await asyncio.sleep_ms(250)
+        assert not plain(box, 59)
+        await asyncio.sleep_ms(300)
+        assert plain(box, 59)
+        assert dealt == [(bytes(font.render_time(14, 58)), bytes(font.render_time(14, 59)))]
+        box.pick("timer")  # a minute that passes during another mode is made up for afterwards
+        modes.time.minute = 0
+        await asyncio.sleep_ms(100)
+        box.pick("clock")
+        await asyncio.sleep_ms(150)
+        assert len(dealt) == 2 and not plain(box, 0)
+        await asyncio.sleep_ms(400)
+        assert plain(box, 0)
+        await press(box, 1)  # the middle button plays another, and goes on to the next
+        await press(box, 1)
+        assert len(dealt) == 4 and dealt[3][0] == dealt[3][1]
+        assert box.problem is None
+
+    modes.time = Clock()
+    try:
+        await running(new_box(), check)
+    finally:
+        modes.time = time
 
 
 def reading(stops):
