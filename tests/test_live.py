@@ -111,6 +111,55 @@ p.socket.TCP_NODELAY = 64
 options, drained = [], []
 
 
+asking, packets = [True], []
+
+
+class Laptop:
+    """Asks for the readings now and then, and gets them."""
+
+    turns = 0
+
+    def bind(self, at):
+        pass
+
+    def settimeout(self, s):
+        assert s == 0
+
+    def recvfrom(self, n):
+        self.turns += 1
+        if asking[0] and self.turns % 40 == 1:
+            return b"ledbox?", ("10.0.0.7", 5000)
+        raise OSError(11)
+
+    def sendto(self, data, to):
+        packets.append(data)
+
+    def close(self):
+        pass
+
+
+made = p.socket.socket
+relays = []
+
+
+def make(*a):
+    if a == (p.socket.AF_INET, p.socket.SOCK_DGRAM) and relays and relays.pop():
+        return Laptop()
+    return made(*a)
+
+
+p.socket.socket = make
+plain_relay = live.Relay.__init__
+
+
+def relay(self, lines):
+    relays.append(True)
+    plain_relay(self, lines)
+
+
+live.Relay.__init__ = relay
+
+
 def go(work, name):
     del p.served[:]
     t.chip = sys.modules["radio"] = p.Chip()
@@ -167,13 +216,21 @@ sock = p.socket.socket
 p.socket.socket = lambda *a: Raw() if a == (0, 3, 1) else sock(*a)
 with open("devices.csv", "w") as f:
     f.write("Speaker,02:00:00:00:00:09,10.0.0.9\n")
+packets.clear()
 log = go(lambda: live.run(minutes=1), "live.log")
 print(log)
 streams = [got for ask, got in p.served if b"/stream" in ask]
-assert len(streams) == 2 and min(map(len, streams)) > 60000  # a phone and a laptop at once
-assert options[-1] == (6, 64, 1) and len(drained) >= len(p.served)
-stream = streams[0].split(b"\r\n\r\n")[1].decode().split("\n")
+assert len(streams) == 2 and len(streams[1]) > 60000 > len(streams[0])  # the newest page takes over
+assert not options and len(drained) >= len(p.served)
+stream = streams[1].split(b"\r\n\r\n")[1].decode().split("\n")
 assert stream.pop(0) == "#main,spk"
+# The laptop's packets carry the same readings, each of them twice
+parts = [d.split("|") for d in packets]
+assert [int(q[0]) for q in parts[-9:]] == list(range(int(parts[-1][0]) - 8, int(parts[-1][0]) + 1))
+assert all(q[1] == "main,spk" for q in parts) and all(b[2] == a[3] for a, b in zip(parts[-99:], parts[-98:]))
+assert "".join(q[3] for q in parts).endswith("\n".join(stream[-20:]))
+assert "Reset cause" in log and "bytes free" in log
+
 kinds = [sum(line[:1] == k for line in stream) for k in "mbs"]
 print("streamed", kinds)
 assert kinds[0] > 4000 and kinds[1] > 400 and kinds[2] > 400 and all(-67 <= int(line.split(",")[1]) <= -47 for line in stream if line)
@@ -182,6 +239,33 @@ assert [l["id"] for l in answer["lines"]] == ["main", "spk"] and "Second line: S
 assert len(pings) > 400
 assert all(-67 <= v <= -61 for _, v in answer["lines"][1]["readings"])
 os.remove("devices.csv")
+def there(name):
+    try:
+        open(name).close()
+        return True
+    except OSError:
+        return False
+
+
+# A session cut short by a freeze carries on for what's left of it, a few times at most. A finished one doesn't.
+assert not there(live.AGAIN) and there("live-before.log")
+import machine
+
+machine.WDT_RESET, machine.reset_cause = 3, lambda: 3
+for tries, more in ((0, True), (3, False)):
+    live._keep(1, True, 100, tries)
+    packets.clear()
+    if more:
+        assert "Reset cause 3" in go(live.again, "live.log") and "Try 2." in open("live.log").read()
+    else:
+        live.again()
+    assert bool(packets) == more and not there(live.AGAIN)
+machine.reset_cause = lambda: 1  # the power went
+live._keep(1, True, 100, 0)
+packets.clear()
+live.again()
+assert not packets and not there(live.AGAIN)
+
 log = go(live.rates, "rates.log")
 print(log)
 assert "RESULT: 200 a second" in log

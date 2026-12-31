@@ -45,8 +45,11 @@ QUIET = 1.7  # the spread in a quiet room, until it has learnt better
 SPEAKER_QUIET, SPEAKER_NEED = 2.3, 12
 BLOCK_ACK, SPEED = 0x94, 48  # what a speaker answers each ping with, always at 24 Mbit/s
 ASK = 100  # ms between pings
+AGAIN = "live.again"  # there while a session is running
+ASK_PORT = 8138
+MARKS = 0x400D800C  # a watchdog scratch register, which keeps its value until the power goes
 SEND = 20  # ms between parts of the stream
-WATCHERS = 3
+WATCHERS = 1
 MIDDLE, SOFT = 1.3, 0.15  # how many times the quiet spread is an even chance, and how sharply that changes
 ON, OFF = 0.9, 0.4  # a crossing starts above one chance and is over below the other
 KEEP = 64  # readings
@@ -158,6 +161,92 @@ def _listen(probe, *devices):
     return listen.Listener(probe.radio, network.WLAN(network.STA_IF), devices)
 
 
+class Relay:
+    """Sends the readings to whoever asked in the last few seconds, as UDP packets, and never waits.
+
+    A packet is number|lines|the last packet's readings|new readings, so losing one now and then loses nothing.
+    """
+
+    def __init__(self, lines):
+        import socket
+
+        self.names = ",".join(line.name for line in lines)
+        self.sock = sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(socket.getaddrinfo("0.0.0.0", ASK_PORT)[0][-1])
+        sock.settimeout(0)
+        self.to = {}  # address: when it last asked
+        self.number, self.before = 0, ""
+        self.failed = 0
+
+    def send(self, new, now):
+        try:
+            asked, who = self.sock.recvfrom(32)
+            if asked == b"ledbox?" and (who in self.to or len(self.to) < 3):
+                self.to[who] = now
+        except OSError:
+            pass  # nobody's asking
+        self.number += 1
+        data = "%d|%s|%s|%s" % (self.number, self.names, self.before, new)
+        self.before = new
+        for who in list(self.to):
+            if time.ticks_diff(now, self.to[who]) > 5000:
+                del self.to[who]
+                continue
+            try:
+                self.sock.sendto(data, who)
+            except OSError:
+                self.failed += 1
+
+    def close(self):
+        self.sock.close()
+
+
+class Marks:
+    """Notes what it's doing where a restart by the watchdog doesn't wipe it, to find out what it was stuck in."""
+
+    STEPS = ("starting", "listening", "sending", "drawing", "answering", "writing", "pinging", "finished")
+
+    def __init__(self):
+        import machine
+
+        try:
+            self.mem = machine.mem32
+            self.mem[MARKS]
+        except (AttributeError, KeyError, IndexError):
+            self.mem = {}  # not on the clock
+        self.last = self.mem.get(MARKS, 0) if isinstance(self.mem, dict) else self.mem[MARKS]
+        self.why = machine.reset_cause() if hasattr(machine, "reset_cause") else 0
+
+    def __call__(self, step, elapsed):
+        self.mem[MARKS] = 0x5A000000 | step << 20 | (elapsed // 1000 & 0xFFFFF)
+
+    def before(self):
+        if self.last >> 24 & 0xFF != 0x5A:
+            return "Reset cause %d. No notes from before." % self.why
+        return "Reset cause %d. Before that it was %s, %d s in." % (self.why, self.STEPS[self.last >> 20 & 7], self.last & 0xFFFFF)
+
+
+def again():
+    """For boot.py: carry on with a session that a freeze cut short, up to 3 times."""
+    import machine
+    import os
+
+    try:
+        with open(AGAIN) as f:
+            left, lights, rate, tries = (int(v) for v in f.read().split())
+    except (OSError, ValueError):
+        return
+    os.remove(AGAIN)
+    if machine.reset_cause() != machine.WDT_RESET or tries >= 3 or left < 1:
+        return
+    run(left, bool(lights), rate, tries + 1)
+
+
+def _keep(left, lights, rate, tries):
+    with open(AGAIN, "w") as f:
+        f.write("%d %d %d %d" % (left, lights, rate, tries))
+
+
 class Page:
     """Answers where-am-i.html, and keeps a stream of readings going to it, on up to WATCHERS screens at once."""
 
@@ -173,6 +262,7 @@ class Page:
         self.watching = []
         self.asking = []  # [socket, what it has asked so far, since when]
         self.parts, self.sent = [], time.ticks_ms()
+        self.relay = Relay(lines)
 
     def send(self):
         """Pass on what's new, every SEND ms. If the page has stopped reading, let it go: it'll ask again."""
@@ -182,6 +272,7 @@ class Page:
         self.sent = now
         data = "".join(self.parts).encode()
         self.parts.clear()
+        self.relay.send(data.decode(), now)
         for client in self.watching[:]:
             try:
                 if client.write(data) == len(data):
@@ -221,8 +312,6 @@ class Page:
                 return spot
 
     def _reply(self, client, asked, lines, crossings):
-        import socket
-
         try:
             client.settimeout(0.25)
             asked = asked.split(b" ")[1]
@@ -236,7 +325,8 @@ class Page:
                 return
             client.write(b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n\r\n")
             if asked == b"/stream":
-                client.setsockopt(6, socket.TCP_NODELAY, 1)  # MicroPython's number for it isn't the usual 1
+                # TCP_NODELAY stays off. With it, a pause in the Wi-Fi leaves dozens of small parts waiting, and once
+                # they fill the memory for them, write() waits up to 10 seconds, whatever the timeout.
                 client.write(self.names.encode())
                 client.settimeout(0)
                 if len(self.watching) == WATCHERS:
@@ -256,6 +346,7 @@ class Page:
         for client in self.watching + [one[0] for one in self.asking]:
             client.close()
         self.server.close()
+        self.relay.close()
 
 
 class Nudge:
@@ -281,14 +372,25 @@ class Nudge:
             self.busy += 1
 
 
-def run(minutes=60, lights=True, rate=100):
+def run(minutes=60, lights=True, rate=100, tries=0):
     """With lights=False it notes crossings without showing them."""
     from ledbox import display
     from ledbox.font import render_time
 
+    import os
+
+    marks = Marks()
+    for name in ("live.log", "live.csv"):  # keep the last session's
+        try:
+            os.rename(name, name.replace("live", "live-before"))
+        except OSError:
+            pass
+    _keep(minutes, lights, rate, tries)
+
     def job(probe, out, box):
         import socket
 
+        probe.log("%s Try %d." % (marks.before(), tries + 1))
         hw = radio_probe._hw
         hw.load_clock()
         screen = display.Display(hw, 12)
@@ -304,7 +406,7 @@ def run(minutes=60, lights=True, rate=100):
         probe.log("joined %s. Showing crossings: %s. Second line: %s" % (box[0], lights, speaker[0][0] if speaker else "none"))
         crossings, crossing, rippling = 0, False, None
         last = time.ticks_ms()
-        elapsed = heard = wrote = 0  # ms
+        elapsed = heard = wrote = kept = 0  # ms
         shown = under = None
         listener.on(1)
         try:
@@ -315,6 +417,7 @@ def run(minutes=60, lights=True, rate=100):
                 slowest = max(slowest, took)
                 elapsed += took
                 last = now
+                marks(6, elapsed)
                 nudge(elapsed)
                 if speaker and elapsed >= asked * ASK:
                     asked = elapsed // ASK + 1
@@ -322,6 +425,7 @@ def run(minutes=60, lights=True, rate=100):
                         raw.sendto(listen.echo(asked), (speaker[0][2], 0))
                     except OSError:
                         busy += 1  # or the speaker's away
+                marks(1, elapsed)
                 notes, missed = listener.notes()
                 lost += missed
                 for who, level, speed, kind, at in notes:
@@ -336,7 +440,9 @@ def run(minutes=60, lights=True, rate=100):
                         else:
                             acks += 1
                         page.parts.append("%s%d,%d\n" % ("s" if who else "m", now, level))
+                marks(2, elapsed)
                 page.send()
+                marks(3, elapsed)
                 if elapsed - heard > 15000:
                     raise Stop("nothing from the Wi-Fi box for 15 seconds")
                 clock = time.localtime()[3:5]
@@ -361,11 +467,24 @@ def run(minutes=60, lights=True, rate=100):
                     wrote = elapsed
                     out.write("%d%s\n" % (elapsed // 1000, "".join(",%.2f,%.2f,%.2f,%.1f" % (l.spread or 0, l.quiet, l.chance, l.mean) for l in lines)))
                     gc.collect()
+                if elapsed - kept >= 60000:
+                    kept = elapsed
+                    marks(5, elapsed)
+                    out.flush()  # so a freeze loses a minute at most
+                    _keep(max(1, minutes - elapsed // 60000), lights, rate, tries)
+                    probe.log("%d s: %d bytes free, slowest turn %d ms, %d sends failed" % (elapsed // 1000, gc.mem_free(), slowest, page.relay.failed))
+                    slowest = 0
+                marks(4, elapsed)
                 spot = page.answer(lines, crossings)
                 if spot:
                     probe.log("%d s: here %.2f,%.2f" % (elapsed // 1000, spot[0], spot[1]))
                 time.sleep_ms(2)
+            os.remove(AGAIN)  # finished, so there's nothing to carry on with
+        except KeyboardInterrupt:
+            os.remove(AGAIN)
+            raise
         finally:
+            marks(7, elapsed)
             listener.on(0)
             listener.senders(0)
             page.close()
