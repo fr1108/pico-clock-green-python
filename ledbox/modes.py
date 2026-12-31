@@ -8,6 +8,7 @@ import asyncio
 import time
 
 from . import scenes
+from .dark import STEP_MS, Flock, Shade
 from .display import FULL, WIDTH, blank
 from .feeds import describe
 from .font import render, render_number, render_time
@@ -133,6 +134,86 @@ class Art(Mode):
         return frame
 
 
+class Dark(Mode):
+    """Put Out the Light. Glows drift about, and only tell the time when it's dark.
+
+    Middle puts the light out for a few seconds, for when a hand won't do.
+    """
+
+    name = "dark"
+    PRETEND_MS = 6000
+
+    def __init__(self):
+        self._flock = None
+        self._shade = None
+        self._pretend = None  # when the middle button was pressed
+        self.dark = False
+
+    def middle(self, box):
+        self._pretend = time.ticks_ms()
+
+    def reading(self, box):
+        """The light sensor, as if there were no hand over it."""
+        return self._shade.room_reading() if self._shade else box.hw.darkness()
+
+    @staticmethod
+    def _sense(box):
+        return sum(box.hw.darkness() for _ in range(8)) >> 3  # it's a noisy sensor
+
+    async def show(self, box):
+        self._shade = shade = Shade(self._sense(box))
+        if not self._flock:
+            self._flock = Flock()
+        flock = self._flock
+        length = max(12, box.settings.DARK_SECONDS) * 1000
+        start = last = played = time.ticks_ms()
+        late = 0
+        ends = None  # when it began to fade out
+        try:
+            while True:
+                now = time.ticks_ms()
+                gone = min(200, time.ticks_diff(now, last))
+                last = now
+                shade.update(self._sense(box), gone)
+                dark, lean, held = shade.dark, shade.lean, shade.held
+                if self._pretend is not None:
+                    since = time.ticks_diff(now, self._pretend)
+                    if 0 <= since < self.PRETEND_MS:
+                        dark, lean, held = True, 256, max(since, held if dark else 0)
+                    else:
+                        self._pretend = None
+                self.dark = dark
+                if dark:
+                    flock.aim(clock_face(box))
+                else:
+                    box.display.light("AM", False)
+                    box.display.light("PM", False)
+                if dark or lean > 40 or shade.glare:
+                    played = now
+                late += gone
+                while late >= STEP_MS:
+                    late -= STEP_MS
+                    flock.step(dark, lean, shade.glare, held)
+                light = blank()
+                flock.draw(light, lean, shade.glare, held)
+
+                # Its turn is up, unless someone is playing with it
+                if box.pinned == self.name or time.ticks_diff(now, played) < 8000:
+                    ends = None
+                elif ends is None and time.ticks_diff(now, start) > length:
+                    ends = now
+                if ends is not None:
+                    fade = 256 - _ramp(time.ticks_diff(now, ends), 0, 1500)
+                    if not fade:
+                        return
+                    light = bytearray([v * fade >> 8 for v in light])
+                box.display.paint(scenes.levels(light))
+                await asyncio.sleep_ms(max(5, STEP_MS - time.ticks_diff(time.ticks_ms(), now)))
+        finally:
+            self.dark = False
+            self._shade = None
+
+
 class News(Mode):
     name = "news"
     empty = "No news yet"
@@ -245,4 +326,4 @@ class Timer(Mode):
             await asyncio.sleep_ms(100)
 
 
-MODES = (Clock, Art, News, Weather, Message, Timer, Story)
+MODES = (Clock, Art, News, Weather, Message, Timer, Story, Dark)

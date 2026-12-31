@@ -202,6 +202,7 @@ class Box:
             "brain": self.modes["story"].looking,
             "picture": self.modes["art"].current if self.current == "art" else None,
             "pictures": scenes.NAMES,
+            "darkness": self.hw.darkness(),
             "headlines": len(self.news),
             "weather": self.weather is not None,
             "update": self.update_text,
@@ -244,15 +245,17 @@ class Box:
         last = None
         while True:
             now = time.localtime()
-            art = self.current == "art"  # keep the status lights out of the picture
-            self.display.weekday(now[6], dim=art)
+            art = self.current in ("art", "dark")  # keep the status lights out of the picture
+            dark = self.modes["dark"]
+            secret = self.current == "dark" and not dark.dark  # it won't tell you the day either
+            self.display.weekday(None if secret else now[6], dim=art)
             special = eggs.occasion(now)
             if special and special != last and not self.timer.running:
                 self.alert(special)
             last = special
             self.display.light("countdown", self.timer.running)
             self.display.light("auto", self.brightness == AUTO and not art)
-            smooth += (self.hw.darkness() - smooth) // 4
+            smooth += (dark.reading(self) - smooth) // 4  # a hand mustn't dim the display
             if self.brightness == AUTO:
                 level = 0 if smooth > 60000 else 1 if smooth > 58000 else 2 if smooth > 40000 else 3
             else:
