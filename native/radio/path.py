@@ -105,14 +105,14 @@ def join():
         time.sleep(1)
     else:
         raise Stop("can't find the Wi-Fi box in path.box")
-    dog.feed()
-    if wlan.isconnected():
+    for _ in range(4):  # the first try sometimes fails
+        dog.feed()
         wlan.disconnect()
         time.sleep(1)
-    wlan.connect(settings.WIFI_NAME, settings.WIFI_PASSWORD, bssid=mac)
-    if wait(wlan, dog):
-        return "Box %02x%02x on channel %d" % (mac[4], mac[5], channels[0]), mac, ""
-    raise Stop("can't join the Wi-Fi box in path.box")
+        wlan.connect(settings.WIFI_NAME, settings.WIFI_PASSWORD, bssid=mac)
+        if wait(wlan, dog):
+            return "Box %02x%02x on channel %d" % (mac[4], mac[5], channels[0]), mac, ""
+    raise Stop("can't join the Wi-Fi box in path.box: status %d" % wlan.status())
 
 
 def wait(wlan, dog):
@@ -120,6 +120,8 @@ def wait(wlan, dog):
         dog.feed()
         if wlan.isconnected():
             return True
+        if wlan.status() < 0:
+            return False  # it has given up
         time.sleep_ms(500)
     return False
 

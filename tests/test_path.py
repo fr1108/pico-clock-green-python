@@ -160,8 +160,13 @@ joined = len(joins)
 assert "can't find the Wi-Fi box" in run() and shown == ["BAD"] and len(joins) == joined
 W.scan = scan
 W.isconnected = lambda self: joins[-1:] == [None]  # only the router lets it in
+W.status = lambda self, what=None: -50 if what else -1
 assert "can't join the Wi-Fi box" in run() and shown == ["BAD"], shown
 
+joined = len(joins)
+W.isconnected = lambda self: len(joins) >= joined + 3  # it gets in at the third try
+Chip.silent = False
+assert "RESULT" in run() and len(joins) == joined + 3
 W.isconnected = lambda self: True
 
 # Something that only grows, such as drift, isn't someone walking: neither order wins every round

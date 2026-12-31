@@ -1,0 +1,91 @@
+"""The spare Pico, against test_path.py's make-believe chip. Run like test_radio.py."""
+import test_path as p
+
+import json
+import os
+import random
+import struct
+import sys
+
+sys.modules["path"] = p.path  # test_path.py leaves a stand-in there
+import live
+import spare
+
+t = p.t
+spare.time = live.time = p.path.time
+p.W.scan, p.W.isconnected = p.scan, lambda self: True
+p.Chip.silent = False
+os.chdir(t.FOLDER)
+import machine
+import network
+
+lights = []
+
+
+class Pin:
+    OUT = 1
+
+    def __init__(self, *a):
+        pass
+
+    value = lambda self, v: lights.append(v)
+
+
+machine.Pin = Pin
+network.hostname = lambda name: None
+button = [False]
+sys.modules["rp2"] = t.Module(bootsel_button=lambda: button[0])
+
+
+def both(self):
+    """A beacon, and the speaker's answer to the box's ping."""
+    for who, level, speed, kind in ((0, -50, 2, 0x80), (1, -64, 48, 0x94)):
+        struct.pack_into("<BbBBI", self.memory, 0x1070 + 8 * (self.notes % 64), who, level + random.randint(-3, 3), speed, kind, p.Clock.now * 1000 & 0xFFFFFFFF)
+        self.notes += 1
+    struct.pack_into("<I", self.memory, 0x1008, self.notes)
+
+
+p.Chip.notes, p.Chip.beacon = 0, both
+
+
+class Asks(p.Server):
+    def __init__(self):
+        self.asks, self.wait = [b"GET /readings HTTP/1.1\r\n"], 100
+
+    def accept(self):
+        self.wait -= 1
+        if self.wait > 0:
+            raise OSError(11)
+        return super().accept()
+
+
+p.Server = Asks
+with open("devices.csv", "w") as f:
+    f.write("Speaker,02:00:00:00:00:09,10.0.0.9\n")
+
+
+def go(turns):
+    open("boot.py", "w").close()
+    del p.served[:], lights[:]
+    t.chip = sys.modules["radio"] = p.Chip()
+    before = len(t.resets)
+    spare.run(turns)
+    assert len(t.resets) == before + 1 and not t.chip.listening
+
+
+go(400)
+answer = json.loads(p.served[0][1].split(b"\r\n\r\n")[1])
+assert [l["id"] for l in answer["lines"]] == ["pico", "spkpico"] and all(len(l["readings"]) == 40 for l in answer["lines"])
+assert len(lights) > 30 and lights[-1] == 0 and "boot.py" in os.listdir()
+button[0] = True
+go(400)
+assert "boot.py" not in os.listdir()
+button[0] = False
+p.Chip.beacon = lambda self: None
+go(None)
+with open("spare.log") as f:
+    assert "nothing from the Wi-Fi box" in f.read()
+assert "boot.py" in os.listdir()  # so it tries again
+os.remove("boot.py")
+os.remove("devices.csv")
+print("ok")
