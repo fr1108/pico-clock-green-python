@@ -157,6 +157,24 @@ GitHub within 15 minutes, the box goes back to the version before and waits for 
 - If you copied the files with `mpremote` instead of using the firmware, run
   `mpremote rm updates.json` after copying newer ones, or the box keeps using its last update.
 
+## Sensing people with the Wi-Fi chip
+
+An experiment, and **not yet run on a real box**. People moving about change how Wi-Fi reaches the box.
+The Wi-Fi chip works out how, for each of about 52 frequencies, to decode every packet, but its firmware
+doesn't pass that on. This looks for it in the chip's own registers. It needs a Pico 2 W with
+firmware from `native/build.sh`, as for the stories.
+
+```
+mpremote exec "import radio_probe; radio_probe.run()"
+mpremote cp :radio.log :radio.bin .
+```
+
+It takes about two minutes. The display says when to stand `STILL` and when to `WALK` about. Nothing
+it does to the chip outlasts a restart, and it restarts the box when it finishes. If the box stops
+responding, unplug it and plug it in again.
+
+`radio.log` says whether anything was found. `native/radio/radio_probe.py` explains the rest.
+
 ## Without Wi-Fi
 
 Leave the box plugged into a computer and run the companion, which sends news, weather
@@ -208,6 +226,7 @@ class Hello(Mode):
 ```
 micropython tests/test_box.py
 micropython tests/test_update.py
+micropython tests/test_radio.py
 python3 tests/test_driver.py
 micropython tests/test_story.py   # needs a build with the story model; the file says how
 ```

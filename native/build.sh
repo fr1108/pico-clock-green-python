@@ -21,7 +21,7 @@ make -C "$mp/mpy-cross" -j4
 # The SDK would download and build picotool just to write the UF2; MicroPython has its
 # own script for that.
 cmake -S "$mp/ports/rp2" -B "$build" -DMICROPY_BOARD="$board" -DPICO_NO_PICOTOOL=1 \
-    -DUSER_C_MODULES="$here/llm/micropython.cmake" -DMICROPY_FROZEN_MANIFEST="$here/manifest.py"
+    -DUSER_C_MODULES="$here/micropython.cmake" -DMICROPY_FROZEN_MANIFEST="$here/manifest.py"
 make -C "$build" -j4
 python3 "$mp/tools/uf2conv.py" -f 0xe48bff59 -b 0x10000000 -c \
     -o "$here/../out/ledbox-$board.uf2" "$build/firmware.bin"
