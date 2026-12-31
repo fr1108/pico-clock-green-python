@@ -11,7 +11,7 @@ import os
 
 from fake import FakeHardware
 from ledbox import box as box_module
-from ledbox import eggs, feeds, font, net, settings, web
+from ledbox import eggs, feeds, font, modes, net, settings, web
 
 box_module.STATE_FILE = "/tmp/ledbox-test-state.json"
 try:
@@ -86,6 +86,8 @@ async def test_buttons():
         assert box.current == "clock"
         await press(box, 0)
         assert box.pinned == "clock"
+        await press(box, 0)
+        assert box.pinned == "art"
         await press(box, 0)
         assert box.pinned == "news"
         await press(box, 0, 700)
@@ -175,13 +177,19 @@ async def test_every_egg_plays():
             box = new_box()
             drawn = []
             draw = box.display.draw
+            paint = box.display.paint
 
             def record(columns, start=0, part=0):
                 draw(columns, start, part)
                 drawn.append(any(r >> 2 for r in box.hw.rows[1:]))
                 assert not any(r >> 24 for r in box.hw.rows), word
 
+            def record_paint(frame):
+                paint(frame)
+                drawn.append(any(frame))
+
             box.display.draw = record
+            box.display.paint = record_paint
             await egg(box)
             assert sum(drawn) > 20, word
             assert eggs.find(" " + word.upper()) is egg and word not in box.modes
@@ -189,6 +197,87 @@ async def test_every_egg_plays():
         eggs.asyncio = display.asyncio = asyncio
     assert eggs.find("dinner") is None
     assert all(eggs.find(eggs.surprise()) for _ in range(20))
+
+
+def test_scenes():
+    """Ten minutes of each, checking every frame."""
+    from ledbox import scenes
+
+    for name, scene in scenes.SCENES:
+        show = scene(lambda: font.render_time(23, 59))
+        next(show)
+        busy = 0
+        frames = range(0, 600_000, 240)
+        for t in frames:
+            light = bytearray(154)
+            show.send((t, light))
+            frame = scenes.levels(light)
+            assert len(frame) == 154 and max(frame) <= 7, name
+            busy += any(frame)
+        assert busy > len(frames) * 0.8, (name, busy)
+
+
+async def test_art():
+    async def check(box):
+        box.command({"art": "sea"})
+        await asyncio.sleep_ms(200)
+        art = box.modes["art"]
+        assert box.pinned == "art" and art.current == "sea" and box.status()["picture"] == "sea"
+        # It starts as the time, exactly as the clock mode draws it
+        clock = modes.clock_face(box)
+        for y in range(7):
+            want = sum(1 << (x + 2) for x in range(22) if clock[x] >> y & 1)
+            assert all(box.hw.rows[p + y + 1] >> 2 << 2 == want for p in (0, 8, 16))
+        await asyncio.sleep_ms(300)
+        assert box.hw.rows[0] >> 2 and not box.hw.rows[8] >> 2 and not box.hw.rows[7] & 3
+        await press(box, 1)
+        assert art.current == "helix" and art.only is None and box.pinned == "art"
+        await press(box, 1)
+        assert art.current == "fire"
+        for bad in ("nope", 3, None):
+            try:
+                box.command({"art": bad})
+            except ValueError:
+                continue
+            assert False, bad
+
+    await running(new_box(), check)
+
+
+async def test_art_ends_on_the_time():
+    """Every picture starts and ends as the plain time, so that they join up."""
+    class Fast:  # each frame takes 200 ms of pretend time and none of ours
+        now = 0
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def ticks_ms(self):
+            return self.now
+
+        def localtime(self):
+            return (2026, 12, 31, 23, 59, 0, 3, 365)
+
+    async def skip(_):
+        fast.now += 200
+
+    class Quick:
+        sleep_ms = staticmethod(skip)
+
+    real, fast, modes.time, modes.asyncio = modes.time, Fast(), Fast(), Quick()
+    modes.time = fast
+    try:
+        box = new_box()
+        seen = []
+        box.display.paint = seen.append
+        plain = bytearray(7 if c >> y & 1 else 0 for y in range(7) for c in font.render_time(23, 59))
+        for _ in modes.scenes.NAMES:
+            seen.clear()
+            await box.modes["art"].show(box)
+            assert seen[0] == seen[-1] == plain, box.modes["art"].current
+            assert any(f != plain for f in seen)
+    finally:
+        modes.time, modes.asyncio = real, asyncio
 
 
 def test_occasions():

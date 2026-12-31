@@ -40,10 +40,10 @@ class Display:
         for p in _PLANES:
             self._rows[p + row] = self._rows[p + row] & ~mask | (mask if on else 0)
 
-    def weekday(self, day):
+    def weekday(self, day, dim=False):
         """Light one day along the top. 0 is Monday."""
         for p in _PLANES:
-            self._rows[p] = self._rows[p] & 3 | 3 << (3 + 3 * day)
+            self._rows[p] = self._rows[p] & 3 | (0 if dim and p else 3 << (3 + 3 * day))
 
     @staticmethod
     def _pack(columns, start):

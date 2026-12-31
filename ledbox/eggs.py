@@ -7,7 +7,8 @@ import asyncio
 import random
 import time
 
-from .display import WIDTH
+from . import scenes
+from .display import WIDTH, blank
 from .font import render
 
 
@@ -123,21 +124,13 @@ async def life(box):
 
 
 async def fireworks(box):
-    for _ in range(7):
-        cx, cy = random.randint(4, WIDTH - 5), random.randint(2, 4)
-        for y in range(6, cy, -1):
-            frame = bytearray(WIDTH)
-            frame[cx] = 1 << y
-            await _show(box, frame, 60)
-        for size in range(1, 6):
-            frame = bytearray(WIDTH)
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
-                for r in (size, size - 2):
-                    x, y = cx + dx * r, cy + dy * r
-                    if r > 0 and 0 <= x < WIDTH and 0 <= y < 7:
-                        frame[x] |= 1 << y
-            await _show(box, frame, 80)
-        await _show(box, bytearray(WIDTH), 150)
+    show = scenes.fireworks(None)
+    next(show)
+    for t in range(0, 14000, 40):
+        light = blank()
+        show.send((t, light))
+        box.display.paint(scenes.levels(light))
+        await asyncio.sleep_ms(33)  # and a few more to draw it
 
 
 async def answer(box):

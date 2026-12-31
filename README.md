@@ -2,7 +2,7 @@
 
 Turns the Waveshare [Pico-Clock-Green](https://www.waveshare.com/wiki/Pico-Clock-Green)
 into a small scrolling display: news headlines, the weather, messages from your
-phone, a timer, and still a clock. Written in MicroPython for the **Pico 2 W**; a Pico W
+phone, a timer, moving pictures, and still a clock. Written in MicroPython for the **Pico 2 W**; a Pico W
 should work too, and boards without Wi-Fi can be fed over USB.
 
 > Not yet run on a real box. It has been tested in MicroPython on a computer, in the
@@ -25,6 +25,17 @@ should work too, and boards without Wi-Fi can be fed over USB.
 
 The box joins your Wi-Fi and scrolls its address. Open that on your phone
 (usually <http://ledbox.local>) to send messages, start timers and choose what it shows.
+
+## Pictures
+
+Ten slow, glowing pictures that melt out of the time and then form it again: `sand`,
+`fireworks`, `sea`, `helix`, `fire`, `planet`, `aurora`, `rain`, `lava` and `warp`. Two of
+them turn up in each rotation. To stay on them, choose `art` with the top button; the middle
+button goes to the next one. `{"art": "sea"}` stays on one picture and `{"art": ""}` plays
+them all.
+
+If your `config.py` sets `ROTATION`, add `"art"` to it. To make your own picture, see
+`ledbox/scenes.py`.
 
 ## Stories
 
@@ -72,7 +83,7 @@ which neuron.
 | Button | Press | Hold |
 | --- | --- | --- |
 | Top | Next mode | Back to rotating |
-| Middle | Watch the story being thought up; skip a headline; start or pause the timer | New story; reset the timer |
+| Middle | Next picture; watch the story being thought up; skip a headline; start or pause the timer | New story; reset the timer |
 | Bottom | Brightness; timer length before it starts | A surprise |
 
 ## Send it things
@@ -87,8 +98,9 @@ curl http://ledbox.local/api -H 'Content-Type: application/json' -d '{"say": "Di
 | --- | --- |
 | `"say": "text"` | Interrupts and scrolls it. Add `"times": 3` or `"beep": true` |
 | `"message": "text"` | Keeps it in the rotation |
-| `"mode": "news"` | Stays on `clock`, `news`, `weather`, `message`, `story` or `timer`; `auto` rotates |
+| `"mode": "news"` | Stays on `clock`, `art`, `news`, `weather`, `message`, `story` or `timer`; `auto` rotates |
 | `"timer": 10` | Starts a timer, in minutes |
+| `"art": "sea"` | Stays on a picture; `""` plays them all |
 | `"brain": true` | Watches the storyteller think; `false` goes back to the story |
 | `"story": "words"` | Starts a story with those words, or `""` for any |
 | `"brightness": 2` | 0 to 3, or `auto` |
@@ -136,6 +148,7 @@ class Hello(Mode):
 | `ledbox/hw.py` | Pins, LED refresh, clock chip. The only file that touches hardware |
 | `ledbox/display.py`, `font.py` | Drawing, with 8 brightness levels a dot, and text |
 | `ledbox/modes.py` | What it can show |
+| `ledbox/scenes.py` | The moving pictures |
 | `ledbox/box.py` | Rotation, buttons, commands |
 | `ledbox/net.py`, `feeds.py`, `web.py`, `usb.py` | Fetching data and taking commands |
 | `ledbox/settings.py` | Every setting; override them in `config.py` |

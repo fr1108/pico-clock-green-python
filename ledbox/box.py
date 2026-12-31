@@ -3,7 +3,7 @@ import asyncio
 import json
 import time
 
-from . import eggs
+from . import eggs, scenes
 from .display import Display
 from .font import render
 from .modes import MODES
@@ -137,7 +137,7 @@ class Box:
             raise ValueError("expected an object")
         for key in c:
             if key not in ("say", "times", "beep", "message", "mode", "brightness",
-                           "timer", "news", "weather", "time", "story", "brain"):
+                           "timer", "news", "weather", "time", "story", "brain", "art"):
                 raise ValueError("unknown command: %s" % key)
         if "mode" in c and c["mode"] != AUTO and c["mode"] not in self.modes:
             raise ValueError("unknown mode")
@@ -149,6 +149,8 @@ class Box:
             raise ValueError("story is the opening words")
         if "brain" in c and not isinstance(c["brain"], bool):
             raise ValueError("brain is true or false")
+        if "art" in c and c["art"] not in scenes.NAMES + [""]:
+            raise ValueError("no such picture")
 
         if "news" in c:
             self.news = [(str(s), str(t)) for s, t in c["news"]][:50]
@@ -173,6 +175,9 @@ class Box:
             self.modes["story"].look(c["brain"])
             if self.pinned != "story":
                 self.pick("story")
+        if "art" in c:  # stay on one picture, or "" to go round them all
+            self.modes["art"].choose(c["art"])
+            self.pick("art")
         if "mode" in c:
             self.pick(None if c["mode"] == AUTO else c["mode"])
         if c.get("say"):
@@ -188,6 +193,8 @@ class Box:
             "message": self.message,
             "brightness": self.brightness,
             "brain": self.modes["story"].looking,
+            "picture": self.modes["art"].current if self.current == "art" else None,
+            "pictures": scenes.NAMES,
             "headlines": len(self.news),
             "weather": self.weather is not None,
             "modes": [AUTO] + [m.name for m in MODES],
@@ -229,13 +236,14 @@ class Box:
         last = None
         while True:
             now = time.localtime()
-            self.display.weekday(now[6])
+            art = self.current == "art"  # keep the status lights out of the picture
+            self.display.weekday(now[6], dim=art)
             special = eggs.occasion(now)
             if special and special != last and not self.timer.running:
                 self.alert(special)
             last = special
             self.display.light("countdown", self.timer.running)
-            self.display.light("auto", self.brightness == AUTO)
+            self.display.light("auto", self.brightness == AUTO and not art)
             smooth += (self.hw.darkness() - smooth) // 4
             if self.brightness == AUTO:
                 level = 0 if smooth > 60000 else 1 if smooth > 58000 else 2 if smooth > 40000 else 3

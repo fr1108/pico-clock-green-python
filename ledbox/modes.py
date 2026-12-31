@@ -7,6 +7,8 @@ if that mode has been picked. A mode with nothing to show should just return Fal
 import asyncio
 import time
 
+from . import scenes
+from .display import FULL, WIDTH, blank
 from .feeds import describe
 from .font import render, render_number, render_time
 from .story import Story
@@ -35,24 +37,100 @@ class Mode:
         """Bottom button. Return True to use it instead of changing brightness."""
 
 
+def clock_face(box, colon=True):
+    """The time now, as columns of dots."""
+    t = time.localtime()
+    hour = t[3]
+    if not box.settings.HOUR_24:
+        box.display.light("PM", hour >= 12)
+        box.display.light("AM", hour < 12)
+        hour = hour % 12 or 12
+    return render_time(hour, t[4], colon)
+
+
 class Clock(Mode):
     name = "clock"
 
     async def show(self, box):
         for _ in range(box.settings.CLOCK_SECONDS * 2):
-            t = time.localtime()
-            hour = t[3]
-            if not box.settings.HOUR_24:
-                box.display.light("PM", hour >= 12)
-                box.display.light("AM", hour < 12)
-                hour = hour % 12 or 12
-            box.display.draw(render_time(hour, t[4], t[5] % 2 == 0))
+            box.display.draw(clock_face(box, time.localtime()[5] % 2 == 0))
             await asyncio.sleep_ms(500)
         room = box.hw.temperature()
         if room is not None:
             box.display.light("C", True)
             box.display.centre(render_number(round(room)))
             await asyncio.sleep(3)
+
+
+def _ramp(t, start, ms):
+    """0 before `start`, then up to 256 over `ms`."""
+    return max(0, min(256, (t - start) * 256 // ms))
+
+
+class Art(Mode):
+    """Moving pictures. Each melts out of the time, and the time forms again at the end."""
+
+    name = "art"
+    FRAME_MS = 40
+
+    def __init__(self):
+        self._next = 0
+        self.only = None  # the name of one to stay on, or None to go round them all
+        self.current = None
+
+    def choose(self, name):
+        self.only = name or None
+
+    def middle(self, box):
+        if self.only:
+            self._next = scenes.NAMES.index(self.only) + 1
+        self.only = None
+        box.pick(self.name)  # `_next` has already moved on
+
+    async def show(self, box):
+        name = self.only
+        if not name:
+            name = scenes.NAMES[self._next % len(scenes.NAMES)]
+            self._next = (self._next + 1) % len(scenes.NAMES)
+        self.current = name
+        scene = dict(scenes.SCENES)[name](lambda: clock_face(box))
+        next(scene)
+        sand = name == "sand"  # is made of the time already
+        length = 2 * scenes.SAND_MS if sand else max(12, box.settings.ART_SECONDS) * 1000
+        start = time.ticks_ms()
+        while True:
+            t = time.ticks_diff(time.ticks_ms(), start)
+            if t >= length:
+                return
+            light = blank()
+            scene.send((t, light))
+            if sand:
+                box.display.paint(scenes.levels(light))
+            else:
+                clock = 256 - _ramp(t, 1000, 2000) + _ramp(t, length - 6500, 2000)
+                glow = _ramp(t, 1000, 2000) - _ramp(t, length - 2000, 1500)
+                box.display.paint(self._blend(box, light, clock, glow))
+            took = time.ticks_diff(time.ticks_ms(), start) - t
+            await asyncio.sleep_ms(max(5, self.FRAME_MS - took))
+
+    @staticmethod
+    def _blend(box, light, clock, glow):
+        """The picture with the time over it. `clock` and `glow` are how much of each, to 256."""
+        if clock:
+            glow = glow * (256 - (clock * 212 >> 8)) >> 8  # only a glimmer behind the time
+        if glow < 256:
+            light = bytearray([v * glow >> 8 for v in light])
+        frame = scenes.levels(light)
+        level = (clock * FULL + 128) >> 8
+        if level:
+            for x, column in enumerate(clock_face(box)):
+                at = x
+                while column:
+                    if column & 1 and frame[at] < level:
+                        frame[at] = level
+                    column >>= 1
+                    at += WIDTH
+        return frame
 
 
 class News(Mode):
@@ -167,4 +245,4 @@ class Timer(Mode):
             await asyncio.sleep_ms(100)
 
 
-MODES = (Clock, News, Weather, Message, Timer, Story)
+MODES = (Clock, Art, News, Weather, Message, Timer, Story)
