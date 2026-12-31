@@ -48,9 +48,10 @@ box_module.STATE_FILE = ROOT + "/state.json"
 launcher.FOLDER = ROOT + "/updates"
 launcher.STATE = ROOT + "/updates.json"
 launcher.FIRMWARE = "one"
+real_get = net.get
 launcher.TREE = "built-in"
 real_secure = update._secure
-update._secure = lambda: "context"
+update._secure = lambda number: ("context", number == 1)
 update.PAUSE_MS = 1
 
 
@@ -65,6 +66,8 @@ class GitHub:
         self.damage = False
         self.cuts = []  # for each download to come, how many bytes arrive, or None for all
         self.fetched = 0
+        self.built_in = {}
+        self.trouble = []  # errors for the next checks
 
     def publish(self, version, **files):
         self.folder = {n + ".py": t.encode() for n, t in files.items()}
@@ -77,6 +80,13 @@ class GitHub:
             assert context == "context" and "vnd.github.sha" in headers
             on_chunk(b"c" * 40)
             return
+        if url.endswith("/trees/built-in"):
+            if not self.built_in:
+                raise net.NotFound("api.github.com")
+            on_chunk(json.dumps({"tree": [{"path": n, "sha": sha(d)} for n, d in self.built_in.items()]}).encode())
+            return
+        if self.trouble:
+            raise self.trouble.pop(0)
         if "/trees/" in url:
             assert context == "context" and url.startswith("https://api.github.com/")
             if self.folder is None:
@@ -418,9 +428,113 @@ def test_crash_on_trial_goes_back():
     assert launcher.load()["bad"] == "v1" and launcher.choose() == (None, False)
 
 
+def listed(slot):
+    with open(ROOT + "/updates/" + slot + "/built_in.json") as f:
+        return json.load(f)
+
+
+async def test_unchanged_files_come_from_the_firmware():
+    hub = setup()
+    hub.built_in = {"font.py": b"font", "display.py": b"from .font import a\n", "box.py": b"old",
+                    "modes.py": b"from . import box, font  # both\nfrom .display import (\n",
+                    "web.py": b"def f():\n    from . import gone\n", "certs.py": b"c"}
+    files = {n[:-3]: d.decode() for n, d in hub.built_in.items()}
+    files["box"] = "new"
+    await installed(hub, "v1", **files)
+    order = dict((n, i) for i, (n, _) in enumerate(listed("a")))
+    assert dict(listed("a")) == {"font": True, "display": True, "box": False, "modes": True, "web": True}
+    assert order["font"] < order["display"] < order["modes"] > order["box"]
+    # A version installed by an older updater has no list, so it makes its own.
+    os.remove(ROOT + "/updates/a/built_in.json")
+    _, box, up = boot()
+    assert not await poll(up) and box.update_text == "Up to date" and len(listed("a")) == 5
+
+
+def test_order_on_the_real_code():
+    from ledbox import certs  # only so that it isn't mistaken for missing
+
+    names = [n[:-3] for n in os.listdir("ledbox") if n.endswith(".py") and n[:2] != "__"]
+    for changed in [None] + names:
+        same = [n for n in names if n not in (changed, "certs")]
+        seen = []
+        for name, built_in in update._order(".", same):
+            assert built_in == (name != changed)
+            for other in update._imports("ledbox/" + name + ".py"):
+                assert other in seen, (name, other)
+            seen.append(name)
+        assert not [n for n in same if n not in seen]
+
+
+async def test_firmware_that_github_has_never_seen():
+    hub = setup()
+    await installed(hub, "v1")
+    assert listed("a") == []
+
+
+async def test_room_is_set_aside_between_connections():
+    import ledbox
+
+    during = []
+
+    async def fake_get(*args):
+        during.append(ledbox.spare)
+        raise OSError(12)
+
+    real, net._get = net._get, fake_get
+    try:
+        await real_get("https://x/", None)
+        assert False
+    except OSError:
+        pass
+    finally:
+        net._get = real
+    assert during == [None] and len(ledbox.spare) == ledbox.SPARE
+
+
+async def test_running_out_of_memory():
+    hub = setup()
+    _, box, up = boot()
+    await poll(up)
+    hub.publish("v1")
+    assert await poll(up)
+    for error in (OSError(12), MemoryError()):
+        _, box, up = boot()
+        up.started = time.ticks_add(time.ticks_ms(), -update.SOAK_MS)
+        state = launcher.load()
+        state["trial"][2] = 1
+        launcher.save(state)
+        rested = []
+        pause = box.pause
+
+        async def note(text):
+            rested.append(text)
+            await pause(text)
+
+        box.pause = note
+        hub.trouble = [error, error]
+        assert not await poll(up) and "check for updates" in box.update_text
+        assert len(rested) == 1 and not box.paused and "trial" in launcher.load()
+        assert 0 < time.ticks_diff(up.due, time.ticks_ms()) <= update.TRIAL_RETRY_MS
+    hub.trouble = [error]
+    assert not await poll(up) and box.update_text == "Up to date"
+    assert launcher.load()["current"][1] == "v1" and not box.paused
+
+
+async def test_moving_to_another_certificate_authority():
+    hub = setup()
+    _, box, up = boot()
+    wrong = ValueError("\nThe certificate is not correctly signed by the trusted CA\n")
+    hub.trouble = [wrong]
+    assert not await poll(up) and up.root == 1 and box.update_text.startswith("Nothing")
+    hub.trouble = [wrong, wrong]
+    up.root = 0
+    assert not await poll(up) and up.root == 0 and "certificate" in box.update_text
+
+
 def test_secure_every_time_and_frees_the_certificates():
-    for _ in range(3):
-        assert real_secure()
+    for number in (0, 0, 4):
+        context, last = real_secure(number)
+        assert context and last == (number == 4)
         assert "ledbox.certs" not in sys.modules
         assert not hasattr(sys.modules["ledbox"], "certs")
 

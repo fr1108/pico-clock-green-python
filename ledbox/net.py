@@ -4,6 +4,8 @@ import gc
 import json
 import time
 
+import ledbox
+
 from .feeds import WEATHER_FIELDS, Headlines, parse_weather
 
 GEOCODE = "http://geocoding-api.open-meteo.com/v1/search?count=1&name="
@@ -81,20 +83,24 @@ async def _get(url, on_chunk, context, headers):
 
 
 async def get(url, on_chunk, context=None, headers=""):
-    gc.collect()  # a TLS connection needs a big block of memory
-    await asyncio.wait_for(_get(url, on_chunk, context, headers), 30)
+    ledbox.spare = None  # room for the secure connection
+    gc.collect()
+    try:
+        await asyncio.wait_for(_get(url, on_chunk, context, headers), 30)
+    finally:
+        ledbox.set_aside()
 
 
 async def get_json(url, context=None):
-    body = bytearray()
+    chunks = []  # joined at the end, as growing one big piece takes more memory
 
     def add(chunk):
-        body.extend(chunk)
-        if len(body) > MAX_JSON:
+        chunks.append(chunk)
+        if sum(len(c) for c in chunks) > MAX_JSON:
             raise ValueError("reply too big")
 
     await get(url, add, context)
-    return json.loads(body)
+    return json.loads(b"".join(chunks))
 
 
 async def fetch_news(box):
