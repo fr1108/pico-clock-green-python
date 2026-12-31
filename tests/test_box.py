@@ -115,6 +115,34 @@ async def test_buttons():
     await running(new_box(), check)
 
 
+async def test_mode_names_start_at_the_left():
+    def showing(box):
+        return [box.hw.rows[y] >> 2 for y in range(1, 8)]
+
+    def dots(columns, start=0):
+        return [sum((c >> y & 1) << x for x, c in enumerate(columns[start:start + 22])) for y in range(7)]
+
+    async def check(box):
+        await press(box, 0)  # clock: whole at once, in narrow letters, and it stays put
+        name = font.render("clock", narrow=True)
+        assert len(name) <= 22 and showing(box) == dots(name)
+        box.alert("later")
+        await asyncio.sleep_ms(600)
+        assert showing(box) == dots(name)
+        await press(box, 0)  # the next press shows the next name straight away
+        assert showing(box) == dots(font.render("art"))
+        box.pinned = "news"
+        await press(box, 0)  # weather: too long, so it moves along to its end and stops
+        name = font.render("weather", narrow=True)
+        assert len(name) > 22 and showing(box) == dots(name)
+        await asyncio.sleep_ms(1400)
+        assert showing(box) == dots(name, len(name) - 22)
+        await asyncio.sleep_ms(1000)
+        assert not box._title and box._alerts == []  # then the alert has its turn
+
+    await running(new_box(), check)
+
+
 async def test_timer_goes_off():
     async def check(box):
         box.command({"timer": 1})

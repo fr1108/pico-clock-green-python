@@ -4,7 +4,7 @@ import json
 import time
 
 from . import eggs, scenes
-from .display import Display
+from .display import WIDTH, Display
 from .font import render
 from .modes import MODES
 
@@ -30,6 +30,7 @@ class Box:
         self._rotation = 0
         self._alerts = []
         self._alerting = False
+        self._title = None  # the name of a mode just chosen with the button
         self._task = None
         self.paused = False
         self.problem = None  # the last thing that went wrong on screen
@@ -92,7 +93,7 @@ class Box:
     def next_mode(self):
         names = [None] + [m.name for m in MODES]
         name = names[(names.index(self.pinned) + 1) % len(names)]
-        self.alert(name or "auto")
+        self._title = name or "auto"
         self.pick(name)
 
     async def _alert(self, text, times, beep):
@@ -113,7 +114,21 @@ class Box:
         for _ in range(times):
             await self.display.scroll(columns)
 
+    async def _show_title(self, text):
+        columns = render(text)
+        if len(columns) > WIDTH:
+            columns = render(text, narrow=True)
+        await self.display.title(columns)
+
     async def _turn(self):
+        if self._title:
+            title, self._title = self._title, None
+            self._alerting = True  # so that alerts wait for it
+            try:
+                await self._show_title(title)
+            finally:
+                self._alerting = False
+            return
         if self._alerts:
             self._alerting = True
             try:

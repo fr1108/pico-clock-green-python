@@ -9,6 +9,7 @@ import asyncio
 WIDTH = 22
 HEIGHT = 7
 FULL = 7
+TITLE_MS = 1000  # how long a title stays still
 _LEFT = 2  # columns 0-1 are the status lights down the left-hand side
 _PLANES = (0, 8, 16)  # where each bit of the level starts in hw.rows
 
@@ -113,9 +114,22 @@ class Display:
 
     async def scroll(self, columns):
         """Run `columns` across the screen, from off the right to off the left."""
-        for start in range(-WIDTH, len(columns) + 1):
+        await self._slide(columns, -WIDTH, len(columns) + 1)
+
+    async def title(self, columns):
+        """Show `columns` at once from the left-hand edge, then move along to any that don't fit."""
+        self.draw(columns)
+        await asyncio.sleep_ms(TITLE_MS)
+        more = len(columns) - WIDTH
+        if more > 0:
+            await self._slide(columns, 0, more)
+            self.draw(columns, more)
+            await asyncio.sleep_ms(TITLE_MS)
+
+    async def _slide(self, columns, start, end):
+        for at in range(start, end):
             for part in range(self.parts):
-                self.draw(columns, start, part)
+                self.draw(columns, at, part)
                 await asyncio.sleep_ms(self.wait(part))
 
 
