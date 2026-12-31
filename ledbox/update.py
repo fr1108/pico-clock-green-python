@@ -1,0 +1,172 @@
+"""Updates over Wi-Fi: when the ledbox folder on GitHub changes, fetch it and restart.
+
+GitHub names a folder's contents by their hash (its "tree"), so that is the version, and
+every file is checked against its own hash. Files go in whichever of two slots is not in
+use, and launcher.py goes back to the old one if the new version fails.
+
+Only this folder is updated. The story model and MicroPython itself need new firmware.
+"""
+import asyncio
+import binascii
+import hashlib
+import json
+import os
+import sys
+import time
+
+import launcher
+
+from . import net
+
+TREE = "https://api.github.com/repos/%s/git/trees/%s:ledbox"
+BLOB = "https://api.github.com/repos/%s/git/blobs/%s"
+RAW = "Accept: application/vnd.github.raw\r\n"
+CHECK_MS = 60 * 60_000  # GitHub allows 60 requests an hour without an account
+RETRY_MS = 10 * 60_000
+TRIAL_RETRY_MS = 60_000
+SOAK_MS = 5 * 60_000  # long enough to show every mode in the rotation
+MAX_FILE = 100_000
+NEEDED = ("__init__.py", "start.py", "update.py")  # without these it could never update again
+
+
+def _secure():
+    """A TLS context that only trusts GitHub's certificate authorities. This is code we are
+    about to run, so unlike the news it matters who sent it."""
+    import ssl
+
+    from . import certs
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.verify_mode = ssl.CERT_REQUIRED
+    for root in certs.ROOTS:
+        context.load_verify_locations(cadata=root)
+    del sys.modules[certs.__name__]  # they're copied into the context
+    return context
+
+
+def _empty(folder):
+    for path in (launcher.FOLDER, folder, folder + "/ledbox"):
+        try:
+            os.mkdir(path)
+        except OSError:  # already there
+            pass
+    for name in os.listdir(folder + "/ledbox"):
+        os.remove(folder + "/ledbox/" + name)
+
+
+class Updater:
+    def __init__(self, box):
+        self.box = box
+        self.started = time.ticks_ms()
+        self.due = self.started
+        state = launcher.load()
+        self.trial = "trial" in state
+        self._say(
+            "Trying out a new version" if self.trial
+            else "The last update failed, so this is the version before it" if state.get("bad")
+            else "Not checked yet"
+        )
+
+    def _say(self, text):
+        self.box.update_text = text
+        print("Update:", text)
+
+    async def poll(self):
+        """Call often, while connected."""
+        now = time.ticks_ms()
+        if self.trial and self.box.problem:
+            self._say("New version failed: " + self.box.problem)
+            launcher.reject(launcher.load())
+            self._restart()
+            return
+        asked = self.box.update_asked
+        if not asked and time.ticks_diff(now, self.due) < 0:
+            return
+        if self.trial and time.ticks_diff(now, self.started) < SOAK_MS:
+            return
+        self.box.update_asked = False
+        try:
+            await self._check(asked)
+            wait = CHECK_MS
+        except Exception as e:
+            self._say("Couldn't check for updates: " + (str(e) or repr(e)))
+            wait = TRIAL_RETRY_MS if self.trial else RETRY_MS
+        self.due = time.ticks_add(time.ticks_ms(), wait)
+
+    async def _check(self, asked):
+        settings = self.box.settings
+        context = _secure()
+        try:
+            found = await net.get_json(TREE % (settings.UPDATE_REPO, settings.UPDATE_BRANCH), context)
+        except net.NotFound:
+            found = {"sha": "", "tree": []}
+        version = found["sha"]
+        state = launcher.load()
+
+        if self.trial:
+            # Reaching GitHub shows that this version can be updated in its turn.
+            launcher.accept(state)
+            self.trial = False
+            self.box.alert("Updated")
+
+        if "seen" not in state:
+            state["seen"] = version
+            launcher.save(state)
+        current = state["current"][1] if "current" in state else launcher.TREE
+        if not version:
+            self._say("Nothing to install on GitHub yet")
+        elif version == current:
+            self._say("Up to date")
+        elif version == state.get("bad") and not asked:
+            self._say("The newest version didn't work here, so waiting for the next one")
+        elif version == state["seen"] and "current" not in state and not asked:
+            # New firmware can be ahead of GitHub, so what was already there isn't news.
+            self._say("Waiting for the next change on GitHub")
+        else:
+            await self._install(state, found, context)
+
+    async def _install(self, state, found, context):
+        files = found["tree"]
+        names = [f["path"] for f in files]
+        if [n for n in NEEDED if n not in names] or [f for f in files if f["type"] != "blob"]:
+            self._say("GitHub's version can't be installed over Wi-Fi")
+            return
+        if found["sha"] == launcher.TREE:  # what the firmware came with
+            state.pop("current", None)
+            state.pop("bad", None)
+            launcher.save(state)
+            self._restart()
+            return
+        self._say("Installing a new version")
+        self.box.alert("Updating")
+        slot = "b" if "current" in state and state["current"][0] == "a" else "a"
+        folder = launcher.FOLDER + "/" + slot
+        _empty(folder)
+        for f in files:
+            await self._fetch(f, folder + "/ledbox/" + f["path"], context)
+        while self.box.timer.running:  # restarting would lose it
+            await asyncio.sleep(1)
+        state["trial"] = [slot, found["sha"], 0]
+        state.pop("bad", None)
+        launcher.save(state)
+        self._restart()
+
+    async def _fetch(self, f, path, context):
+        size = f["size"]
+        if size > MAX_FILE:
+            raise ValueError(f["path"] + " is too big")
+        check = hashlib.sha1(b"blob %d\0" % size)
+        with open(path, "wb") as out:
+
+            def add(chunk):
+                check.update(chunk)
+                out.write(chunk)
+
+            await net.get(BLOB % (self.box.settings.UPDATE_REPO, f["sha"]), add, context, RAW)
+        if binascii.hexlify(check.digest()).decode() != f["sha"]:
+            raise ValueError(f["path"] + " arrived damaged")
+
+    def _restart(self):
+        import machine
+
+        machine.reset()

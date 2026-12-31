@@ -13,6 +13,10 @@ CLOCK_SECONDS = 15
 HEADLINES_PER_TURN = 3
 STORY_SECONDS = 60  # per turn; it stops at the end of a sentence
 HOUR_24 = True
+# Where new versions come from. Set UPDATE_REPO to "" to turn updates off.
+UPDATE_REPO = "fr1108/pico-clock-green-python"
+UPDATE_BRANCH = "main"
+
 SCROLL_SPEED = 12  # pixels a second; also sets the pace of the thinking view
 
 try:
