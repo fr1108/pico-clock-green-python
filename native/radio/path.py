@@ -84,7 +84,7 @@ def verdict(parts):
     return won, clear, won >= NEEDED and clear >= CLEAR
 
 
-def join():
+def join(name=None):
     """Join the Wi-Fi box in path.box, and no other. What listen.py needs to know about it."""
     import machine
     import network
@@ -94,7 +94,7 @@ def join():
     dog = machine.WDT(timeout=8000)  # radio_probe carries this on. A freeze counts as a start.
     with open("path.box") as f:
         mac = bytes(int(p, 16) for p in f.read().strip().split(":"))
-    network.hostname(settings.HOSTNAME)  # so that ledbox.local still finds it
+    network.hostname(name or settings.HOSTNAME)  # so that ledbox.local still finds it
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
     for _ in range(5):

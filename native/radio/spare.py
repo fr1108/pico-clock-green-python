@@ -52,7 +52,7 @@ def _serve(machine, network, rp2, turns):
     import radio
 
     light = machine.Pin("LED", machine.Pin.OUT)
-    box = path.join()
+    box = path.join("spare-pico")
     dog = machine.WDT(timeout=8000)
     wlan = network.WLAN(network.STA_IF)
     wlan.config(pm=network.WLAN.PM_NONE)  # keep the radio awake
