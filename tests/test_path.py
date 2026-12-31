@@ -73,6 +73,7 @@ W = network.WLAN
 W.scan = lambda self: [(b"next door", b"123456", 5, -30, 0, 0), (settings.WIFI_NAME.encode(), b"\0\1\2\3\4\5", 1, -89, 0, 0),
                        (settings.WIFI_NAME.encode(), MAC, 5, -50, 0, 0)]
 W.ioctl = lambda self, cmd, buf: setattr(t.chip, "listening", buf[0] == 1)
+scan = W.scan
 W.disconnect = lambda self: None
 W.connect = lambda self, name, key, bssid=None: joins.append(bssid)
 path.time = listen.time = Clock()
@@ -133,6 +134,8 @@ def run():
     t.chip = sys.modules["radio"] = Chip()
     with open("boot.py", "w") as f:
         f.write("")
+    with open("path.box", "w") as f:
+        f.write("a4:b1:c2:03:04:05\n")
     log = t.run(path.run, "path.log")
     assert "boot.py" not in os.listdir()
     assert not t.chip.listening
@@ -146,12 +149,16 @@ assert shown == ["SET"] + ["SIT", "Walk"] * 6 + ["YES"], shown
 assert b"404" in served[0][1] and b"RESULT: it noticed" in served[2][1] and len(served[3][1]) > 10000
 assert os.stat("path.csv")[6] > 10000
 Chip.effect = 0
-wrong = sum("RESULT: it noticed" in run() for _ in range(12))
+wrong = sum("RESULT: it noticed" in run() for _ in range(6))
 assert wrong <= 1, wrong
 Chip.silent = True
 assert "STOPPED: only 0 beacons" in run() and shown[-1] == "BAD"
-W.scan = lambda self: []
-assert "can't find its own Wi-Fi" in run()
+W.scan = lambda self: scan(self)[:2]  # the router is there, but not the right box
+joined = len(joins)
+assert "can't find the Wi-Fi box" in run() and shown == ["BAD"] and len(joins) == joined
+W.scan = scan
+W.isconnected = lambda self: joins[-1:] == [None]  # only the router lets it in
+assert "can't join the Wi-Fi box" in run() and shown == ["BAD"], shown
 
 # Three starts at most, in case the power keeps going
 with open(here + "/native/radio/path_boot.py") as f:

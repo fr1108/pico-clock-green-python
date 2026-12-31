@@ -2,7 +2,8 @@
 extender) at opposite ends of a room.
 
 It alternates sitting still and walking, ROUNDS times, when the display says SIT and Walk. About 5 minutes.
-It needs listen.py beside it, and firmware with the listening code in its Wi-Fi chip.
+It needs listen.py beside it, firmware with the listening code in its Wi-Fi chip, and path.box: a file with
+the hardware address of the Wi-Fi box to use. It uses no other, because the path would be a different one.
 
 From a computer:
 
@@ -56,41 +57,68 @@ def verdict(parts):
 
 
 def join():
-    """Join the strongest box on the home network, by its hardware address. (name, address, gateway)"""
+    """Join the Wi-Fi box in path.box, and no other. What listen.py needs to know about it."""
+    import machine
     import network
 
-    import listen
     from ledbox import settings
 
+    dog = machine.WDT(timeout=8000)  # radio_probe carries this on. A freeze counts as a start.
+    with open("path.box") as f:
+        mac = bytes(int(p, 16) for p in f.read().strip().split(":"))
     wlan = network.WLAN(network.STA_IF)
     wlan.active(True)
-    for _ in range(3):
-        found = listen.routers(wlan, settings.WIFI_NAME, "")
-        if found:
+    for _ in range(5):
+        dog.feed()
+        channels = [seen[2] for seen in wlan.scan() if bytes(seen[1]) == mac]
+        if channels:
             break
+        dog.feed()
         time.sleep(1)
     else:
-        raise Stop("the box can't find its own Wi-Fi")
+        raise Stop("can't find the Wi-Fi box in path.box")
+    dog.feed()
     if wlan.isconnected():
         wlan.disconnect()
         time.sleep(1)
-    wlan.connect(settings.WIFI_NAME, settings.WIFI_PASSWORD, bssid=found[0][1])
-    for _ in range(40):
+    wlan.connect(settings.WIFI_NAME, settings.WIFI_PASSWORD, bssid=mac)
+    if wait(wlan, dog):
+        return "Box %02x%02x on channel %d" % (mac[4], mac[5], channels[0]), mac, ""
+    raise Stop("can't join the Wi-Fi box in path.box")
+
+
+def wait(wlan, dog):
+    for _ in range(60):
+        dog.feed()
         if wlan.isconnected():
-            break
+            return True
         time.sleep_ms(500)
-    return found, wlan.isconnected()
+    return False
 
 
-def work(probe, out, found, joined):
+def join_any():
+    """Only to say what went wrong: the test isn't run this way."""
+    import machine
+    import network
+
+    from ledbox import settings
+
+    dog = machine.WDT(timeout=8000)
+    wlan = network.WLAN(network.STA_IF)
+    if not wlan.isconnected():
+        wlan.connect(settings.WIFI_NAME, settings.WIFI_PASSWORD)
+    if not wait(wlan, dog):
+        raise Stop("can't join Wi-Fi at all")
+
+
+def work(probe, out, box):
     import network
 
     import listen
 
     wlan = network.WLAN(network.STA_IF)
-    probe.log("own Wi-Fi boxes, strongest first: " + ", ".join(name for name, _, _ in found))
-    probe.log("joined the first by its address: %s. Signal strength: %s" % (joined, probe.strength()))
-    listener = listen.Listener(probe.radio, wlan, found[:1])
+    probe.log("joined %s by its address. Signal strength: %s" % (box[0], probe.strength()))
+    listener = listen.Listener(probe.radio, wlan, [box])
     parts = []
     listener.on(1)
     try:
@@ -183,12 +211,18 @@ def finished():
 
 def run():
     try:
-        found, joined = join()
+        try:
+            box = join()
+        except Exception as e:
+            box = e  # said once the display and the log are ready
+            join_any()
 
         def job(probe, out):
             word = "BAD"
             try:
-                word = "YES" if work(probe, out, found, joined) else "NO"
+                if isinstance(box, Exception):
+                    raise box
+                word = "YES" if work(probe, out, box) else "NO"
             except Exception as e:
                 probe.log("STOPPED: " + (str(e) if isinstance(e, Stop) else repr(e)))
             finished()
