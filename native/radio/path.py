@@ -1,0 +1,206 @@
+"""Does someone walking through one signal's path change it? For the box and a Wi-Fi box (a router or an
+extender) at opposite ends of a room.
+
+It alternates sitting still and walking, ROUNDS times, when the display says SIT and Walk. About 5 minutes.
+It needs listen.py beside it, and firmware with the listening code in its Wi-Fi chip.
+
+From a computer:
+
+    mpremote cp listen.py path.py : + exec "import path; path.run()"
+
+Away from one, copy path_boot.py to the box as boot.py as well. The test then starts by itself the next
+time the box gets power, and the box goes back to normal afterwards. If the power goes off part way it
+starts again, up to three times.
+
+It uses beacons, which a Wi-Fi box sends about ten times a second at one fixed strength. In each WINDOW
+seconds it works out how much their strength moved about. It counts as noticing someone only if both hold:
+
+- walking moved it more than sitting still did in at least NEEDED of the ROUNDS rounds, and
+- a walking window beats a still one at least CLEAR of the time (0.5 would be a coin toss).
+
+At the end the display says YES, NO or BAD. path.log says how it went, and path.csv has every reading:
+part, time in ms, strength, kind of packet. For up to SHARE seconds, or until both have been fetched, other
+devices on the home network can read them at http://<the box's address>/path.log and /path.csv.
+"""
+import os
+import time
+
+import radio_probe
+from radio_probe import Stop
+
+ROUNDS, NEEDED, CLEAR = 6, 5, 0.8
+READY, SECONDS = 40, 20
+SHARE = 600
+SETTLE, WINDOW = 3000, 2000  # ms: ignore the start of each part, while someone gets up or sits down
+BEACON = 0x80
+
+
+def movement(beacons):
+    """The spread of the strength in each window of [(ms since the part began, strength)]."""
+    windows = {}
+    for at, strength in beacons:
+        if at >= SETTLE:
+            windows.setdefault((at - SETTLE) // WINDOW, []).append(strength)
+    return [radio_probe.spread(w)[1] for w in windows.values() if len(w) >= 10]
+
+
+def verdict(parts):
+    """(rounds won by walking, how often a walking window beats a still one, noticed?)"""
+    still, walking = [movement(p) for p in parts[::2]], [movement(p) for p in parts[1::2]]
+    if not all(still) or not all(walking):
+        raise Stop("too few beacons to tell")
+    won = sum(sum(w) / len(w) > sum(s) / len(s) for s, w in zip(still, walking))
+    pairs = [(w > s) + (w == s) / 2 for part in walking for w in part for other in still for s in other]
+    clear = sum(pairs) / len(pairs)
+    return won, clear, won >= NEEDED and clear >= CLEAR
+
+
+def join():
+    """Join the strongest box on the home network, by its hardware address. (name, address, gateway)"""
+    import network
+
+    import listen
+    from ledbox import settings
+
+    wlan = network.WLAN(network.STA_IF)
+    wlan.active(True)
+    for _ in range(3):
+        found = listen.routers(wlan, settings.WIFI_NAME, "")
+        if found:
+            break
+        time.sleep(1)
+    else:
+        raise Stop("the box can't find its own Wi-Fi")
+    if wlan.isconnected():
+        wlan.disconnect()
+        time.sleep(1)
+    wlan.connect(settings.WIFI_NAME, settings.WIFI_PASSWORD, bssid=found[0][1])
+    for _ in range(40):
+        if wlan.isconnected():
+            break
+        time.sleep_ms(500)
+    return found, wlan.isconnected()
+
+
+def work(probe, out, found, joined):
+    import network
+
+    import listen
+
+    wlan = network.WLAN(network.STA_IF)
+    probe.log("own Wi-Fi boxes, strongest first: " + ", ".join(name for name, _, _ in found))
+    probe.log("joined the first by its address: %s. Signal strength: %s" % (joined, probe.strength()))
+    listener = listen.Listener(probe.radio, wlan, found[:1])
+    parts = []
+    listener.on(1)
+    try:
+        for number in range(-1, 2 * ROUNDS):
+            walking = number & 1
+            probe.show("SET" if number < 0 else "Walk" if walking else "SIT")
+            beacons, others = [], 0
+            start = time.ticks_ms()
+            first = None
+            length = 1000 * (READY if number < 0 else SECONDS)
+            while time.ticks_diff(time.ticks_ms(), start) < length:
+                probe.feed()
+                new, _ = listener.notes()
+                for _, strength, _, kind, at in new:
+                    if first is None:
+                        first = at
+                    at = (at - first & 0xFFFFFFFF) // 1000
+                    if number >= 0:
+                        out.write(b"%d,%d,%d,%d\n" % (number, at, strength, kind))
+                    if kind == BEACON:
+                        beacons.append((at, strength))
+                    else:
+                        others += 1
+                time.sleep_ms(20)
+            if len(beacons) < 5 * length // 1000:
+                raise Stop("only %d beacons in %d seconds" % (len(beacons), length // 1000))
+            if number >= 0:
+                parts.append(beacons)
+                moved = movement(beacons)
+                probe.log("round %d %s: %d beacons, %.1f dBm, moving about by %.2f; %d other packets" % (
+                    number // 2 + 1, "walking" if walking else "still", len(beacons),
+                    radio_probe.spread([s for _, s in beacons])[0], sum(moved) / max(1, len(moved)), others))
+    finally:
+        listener.on(0)
+        listener.senders(0)
+    probe.log("still on Wi-Fi: %s. Signal strength: %s" % (wlan.isconnected(), probe.strength()))
+    won, clear, noticed = verdict(parts)
+    probe.log("walking moved the signal more in %d of %d rounds (needs %d); a walking window beat a still one %.0f%% of the time (needs %.0f%%)" % (
+        won, ROUNDS, NEEDED, 100 * clear, 100 * CLEAR))
+    probe.log("RESULT: " + ("it noticed someone walking" if noticed else "it didn't notice someone walking"))
+    return noticed
+
+
+def share(probe):
+    """Let the results be read over Wi-Fi."""
+    import socket
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("0.0.0.0", 80))
+    server.listen(1)
+    server.settimeout(1)
+    wanted = {"path.log", "path.csv"}
+    start = time.ticks_ms()
+    while wanted and time.ticks_diff(time.ticks_ms(), start) < 1000 * SHARE:
+        probe.feed()
+        try:
+            client = server.accept()[0]
+        except OSError:
+            continue  # nobody yet
+        try:
+            client.settimeout(3)
+            name = client.recv(300).split(b" ")[1].decode().lstrip("/")
+            if name not in ("path.log", "path.csv"):
+                client.write(b"HTTP/1.0 404 Not Found\r\n\r\n")
+                continue
+            client.write(b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\n")
+            with open(name, "rb") as f:
+                while True:
+                    part = f.read(1024)
+                    if not part:
+                        break
+                    client.write(part)
+                    probe.feed()
+            wanted.discard(name)
+        except (OSError, IndexError, UnicodeError):
+            pass  # they can ask again
+        finally:
+            client.close()
+
+
+def finished():
+    """Go back to normal from the next start on."""
+    for name in ("boot.py", "path.starts"):
+        try:
+            os.remove(name)
+        except OSError:
+            pass
+
+
+def run():
+    try:
+        found, joined = join()
+
+        def job(probe, out):
+            word = "BAD"
+            try:
+                word = "YES" if work(probe, out, found, joined) else "NO"
+            except Exception as e:
+                probe.log("STOPPED: " + (str(e) if isinstance(e, Stop) else repr(e)))
+            finished()
+            out.flush()
+            probe.show(word)
+            share(probe)
+
+        radio_probe._run("path.log", "path.csv", job)
+    except Exception as e:
+        with open("path.log", "w") as f:
+            f.write("STOPPED: %r\n" % e)
+        finished()
+        import machine
+
+        machine.reset()
