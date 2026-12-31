@@ -72,6 +72,21 @@ class Asks(p.Server):
 
 
 p.Server = Asks
+relayed = []
+
+
+class Relay:  # test_live.py covers the real one
+    def __init__(self, lines):
+        assert [line.name for line in lines] == ["pico", "spkpico"]
+
+    def send(self, new, now):
+        relayed.append(new)
+
+    def close(self):
+        pass
+
+
+live.Relay = Relay
 
 
 def write(self, data):
@@ -111,4 +126,5 @@ with open("spare.log") as f:
 assert "boot.py" in os.listdir()  # so it tries again
 os.remove("boot.py")
 os.remove("devices.csv")
+assert "".join(relayed).count("b") > 10
 print("ok")
