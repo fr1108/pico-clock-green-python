@@ -409,6 +409,50 @@ async def ask(raw):
     return int(head.split()[1]), body
 
 
+async def test_web_page_starts_whether_or_not_wifi_was_already_connected():
+    class Wlan:
+        def __init__(self, connected):
+            self.connected = connected
+
+        def isconnected(self):
+            return self.connected
+
+        def ifconfig(self):
+            return ("192.168.1.2",)
+
+    async def join(box, wlan):
+        wlan.connected = True
+        return True
+
+    async def nothing(box):
+        pass
+
+    async def serve(box):
+        served.append(1)
+
+    sys.modules["network"] = type("network", (), {"hostname": lambda name: None})
+    names = ("wifi", "_join", "fetch_weather", "fetch_time", "fetch_news")
+    old = [getattr(net, n) for n in names] + [web.serve]
+    settings.WIFI_NAME, settings.UPDATE_REPO, repo = "x", "", settings.UPDATE_REPO
+    net._join = join
+    net.fetch_weather = net.fetch_time = net.fetch_news = nothing
+    web.serve = serve
+    try:
+        for connected in (True, False):
+            served = []
+            net.wifi = lambda: Wlan(connected)
+            task = asyncio.create_task(net.run(new_box()))
+            await asyncio.sleep_ms(50)
+            task.cancel()
+            assert served == [1], connected
+    finally:
+        settings.WIFI_NAME, settings.UPDATE_REPO = "", repo
+        for n, f in zip(names, old):
+            setattr(net, n, f)
+        web.serve = old[-1]
+        del sys.modules["network"]
+
+
 async def test_web():
     box = new_box()
     server = await web.serve(box, 8124)

@@ -21,8 +21,10 @@ from . import net
 TREE = "https://api.github.com/repos/%s/git/trees/%s:ledbox"
 BLOB = "https://api.github.com/repos/%s/git/blobs/%s"
 RAW = "Accept: application/vnd.github.raw\r\n"
-CHECK_MS = 60 * 60_000  # GitHub allows 60 requests an hour without an account
-RETRY_MS = 10 * 60_000
+# GitHub allows 60 requests an hour without an account. This makes at most 20, and
+# installing a version takes about another 20.
+CHECK_MS = 5 * 60_000
+EARLY_MS = 2 * 60_000  # how much sooner it may check, if the clock is showing
 TRIAL_RETRY_MS = 60_000
 SOAK_MS = 5 * 60_000  # long enough to show every mode in the rotation
 MAX_FILE = 100_000
@@ -80,7 +82,9 @@ class Updater:
             self._restart()
             return
         asked = self.box.update_asked
-        if not asked and time.ticks_diff(now, self.due) < 0:
+        # Connecting securely can hold up whatever is moving, and the clock hardly moves.
+        early = EARLY_MS if self.box.current == "clock" and not self.trial else 0
+        if not asked and time.ticks_diff(now, self.due) < -early:
             return
         if self.trial and time.ticks_diff(now, self.started) < SOAK_MS:
             return
@@ -90,7 +94,7 @@ class Updater:
             wait = CHECK_MS
         except Exception as e:
             self._say("Couldn't check for updates: " + (str(e).strip() or repr(e)))
-            wait = TRIAL_RETRY_MS if self.trial else RETRY_MS
+            wait = TRIAL_RETRY_MS if self.trial else CHECK_MS
         self.due = time.ticks_add(time.ticks_ms(), wait)
 
     async def _check(self, asked):
