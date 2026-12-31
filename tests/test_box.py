@@ -325,6 +325,32 @@ def test_shade():
     assert not run(shade, 0, 1000) > 400
 
 
+
+def test_shade_with_real_hands():
+    """Readings from the real clock on an afternoon: a hand on the end of it, then a few cm away."""
+    from ledbox.dark import Shade
+
+    def run(shade, reading, seconds):
+        """How much of the time it was dark, after the first second."""
+        dark = 0
+        for i in range(seconds * 25):
+            shade.update(reading + random.randint(-reading // 100, reading // 100), 40)
+            dark += shade.dark and i >= 25
+        return dark / (seconds * 25 - 25)
+
+    for before, after in ((22400, 22400), (22400, 19800), (19800, 19800)):
+        for touching in (40000, 41750, 44746):
+            shade = Shade(before)
+            assert run(shade, before, 10) == 0
+            assert run(shade, touching, 4) == 1, (before, touching)
+            assert run(shade, 31100, 4) == 0 or before < 20000, before  # moving back a little lets go, unless it was borderline
+            run(shade, after, 5)
+            assert run(shade, 31100, 4) == 0 and shade.lean > 80, after  # near isn't enough
+            assert run(shade, 31100, 20) == 0
+            assert run(shade, touching, 4) == 1, (after, touching)  # and lingering there first is fine
+            assert run(shade, after, 4) == 0
+
+
 def test_flock():
     """It makes every time exactly, and leaves nothing of it behind."""
     from ledbox.dark import Flock
