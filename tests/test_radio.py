@@ -16,7 +16,7 @@ import radio_probe
 from fake import FakeHardware
 from ledbox.display import WIDTH
 from ledbox.font import render
-from radio_probe import PORTS, changes, cores
+from radio_probe import changes, cores
 
 EROM = 0x18109000
 D11 = 0x18001000
@@ -24,7 +24,7 @@ FOLDER = "/tmp/ledbox-radio"
 
 
 class Chip:
-    """Table 30 from entry 64, register 0x123 and shared memory 0x840 change with packets."""
+    """Table 0x30 from entry 64, and register 0x123, change with packets."""
 
     list = (
         0x4BF80001, 0x2A004201, 0x18000005, 0x180010C5,  # chipcommon, and its wrapper
@@ -35,6 +35,7 @@ class Chip:
     def __init__(self):
         self.packets = 0
         self.busy = 0.1
+        self.stuck = False
         self.dead_after = None
 
     def read(self, at, size):
@@ -56,21 +57,16 @@ class Chip:
             return None
         return self.packets & 0xFFFF if reg == 0x123 else reg
 
-    def table(self, d11, ports, number, first, out):
-        assert d11 == D11 and ports == PORTS and first + len(out) // 4 <= 1024
+    def state(self, d11):
+        return True, 2
+
+    def table(self, d11, number, first, out):
+        assert d11 == D11 and number != 0x21 and first + len(out) // 4 <= 1024
         if self.interrupted() or self.dead_after is not None and self.packets > self.dead_after:
             return False
         for i in range(len(out) // 4):
-            live = number == 30 and 64 <= first + i < 128
-            struct.pack_into("<I", out, i * 4, self.packets if live else number << 10 | first + i)
-        return True
-
-    def shm(self, d11, first, out):
-        assert d11 == D11 and first % 4 == 0
-        if self.interrupted():
-            return False
-        for i in range(0, len(out), 4):
-            struct.pack_into("<I", out, i, self.packets if first + i == 0x840 else 7)
+            live = number == 0x30 and 64 <= first + i < 128
+            struct.pack_into("<I", out, i * 4, self.packets if live else (0 if self.stuck else number << 10) | first + i)
         return True
 
 
@@ -105,7 +101,11 @@ class Wlan:
 
 
 class Socket:
+    dead = False
+
     def sendto(self, data, to):
+        if Socket.dead and chip.packets > 60:
+            raise OSError(110)
         chip.packets += 1
 
 
@@ -131,13 +131,21 @@ class Clock:
         pass
 
 
+class Dog:
+    def __init__(self, timeout):
+        assert timeout <= 8388  # the longest a Pico W allows
+
+    def feed(self):
+        pass
+
+
 class Box(FakeHardware):
     pass
 
 
 resets = []
 hw = Module(Hardware=Box, _state=Counter())
-sys.modules["machine"] = Module(reset=lambda: resets.append(1))
+sys.modules["machine"] = Module(reset=lambda: resets.append(1), WDT=Dog)
 sys.modules["network"] = Module(WLAN=Wlan, STA_IF=0)
 sys.modules["ledbox.hw"] = hw
 import ledbox
@@ -176,23 +184,30 @@ for word in ("WIFI", "WAIT", "SET", "SIT", "Walk", "END", "BAD"):
 # The survey finds what changes, wherever it is, and nothing else
 chip = sys.modules["radio"] = Chip()
 log = run(radio_probe.survey, "survey.log")
-found = [line.split(":")[0] for line in log.split("\n") if line.split(" ")[0] in ("reg", "shm", "table")]
-assert found == ["reg 0 123", "shm 0 840"] + ["table 30 %x" % i for i in range(64, 128)], found
+found = [line.split(":")[0] for line in log.split("\n") if line.split(" ")[0] == "table"]
+assert found == ["table 30 %x" % i for i in range(64, 128)], found
 assert "RESULT" in log
-assert os.stat("survey.map")[6] == 64 * 1024 * 4
+assert os.stat("survey.map")[6] == 128 * 256 * 4
 with open("survey.map", "rb") as f:
-    f.seek((5 * 1024 + 9) * 4)
+    f.seek((5 * 256 + 9) * 4)
     assert struct.unpack("<I", f.read(4))[0] == 5 << 10 | 9
 
-# The first firmware with `radio` couldn't read shared memory
-chip = sys.modules["radio"] = Module(read=chip.read, phy=chip.phy, table=chip.table)
-chip.packets = 0
+# It notices if it isn't choosing between tables after all, which is what went wrong at first
+chip = sys.modules["radio"] = Chip()
+chip.stuck = True
 log = run(radio_probe.survey, "survey.log")
-assert "RESULT" in log and "too old" in log and "shm 0" not in log
+assert "STOPPED: the tables all look the same" in log and "RESULT" not in log, log
+
+# It stops soon after the Wi-Fi does
+Socket.dead = True
+chip = sys.modules["radio"] = Chip()
+log = run(radio_probe.survey, "survey.log")
+assert "STOPPED: can't send" in log and chip.packets < 70, log
+Socket.dead = False
 
 # The walk records what it's told to
 chip = sys.modules["radio"] = Chip()
-sources = [("table", 30, 64, 64), ("reg", 0, 0x120, 8), ("shm", 0, 0x840, 2)]
+sources = [("table", 0x30, 64, 64), ("reg", 0, 0x120, 8)]
 log = run(lambda: radio_probe.walk(sources), "walk.log")
 assert "RESULT" in log and "SIT: strength -5" in log and "Walk: strength -5" in log, log
 with open("walk.bin", "rb") as f:
@@ -200,18 +215,18 @@ with open("walk.bin", "rb") as f:
 at, seen = 0, set()
 while at < len(data):
     phase, which, ms = struct.unpack_from("<BBI", data, at)
-    at += 6 + {0: 256, 1: 16, 2: 8, 255: 1}[which]
+    at += 6 + {0: 256, 1: 16, 255: 1}[which]
     seen.add((phase, which))
 assert at == len(data)
-assert seen == {(p, w) for p in (0, 1) for w in (0, 1, 2, 255)}
+assert seen == {(p, w) for p in (0, 1) for w in (0, 1, 255)}
 
 # It stops, and says so, rather than record nothing
 
 
-def stopped(why):
+def stopped(why, source=("table", 0x30, 0, 64)):
     global chip
     chip = sys.modules["radio"] = Chip()
-    log = run(lambda: radio_probe.walk([("table", 30, 0, 64)]), "walk.log")
+    log = run(lambda: radio_probe.walk([source]), "walk.log")
     assert "STOPPED: " + why in log and "RESULT" not in log, log
 
 
@@ -223,6 +238,7 @@ stopped("the display isn't running")
 Counter.running = True
 real, Chip.table = Chip.table, lambda *a: False
 stopped("can't read")
+stopped("register b10", ("reg", 0, 0xB10, 1))
 Chip.table = lambda self, *a: self.packets < 52 and real(self, *a)  # fails once under way
 stopped("too few readings")
 

@@ -170,7 +170,7 @@ mpremote exec "import radio_probe; radio_probe.walk()"
 mpremote cp :survey.log :survey.map :walk.log :walk.bin .
 ```
 
-The survey takes about two minutes and needs nobody there. For the walk, `SIT` still or `Walk`
+The survey takes about a minute and needs nobody there. For the walk, `SIT` still or `Walk`
 about when the display says so; it records the signal strength and anything the survey found that
 you pass to it. Nothing they do to the chip outlasts a restart, and each restarts the box when it
 finishes. If the box stops responding, unplug it and plug it in again.

@@ -7,7 +7,7 @@ are two steps:
 
     mpremote exec "import radio_probe; radio_probe.survey()"
 
-takes about two minutes and needs nobody there. It looks for anything inside the radio that
+takes about a minute and needs nobody there. It looks for a table inside the radio that
 changes as packets arrive. Then
 
     mpremote exec "import radio_probe; radio_probe.walk(sources)"
@@ -18,13 +18,13 @@ no good. `sources` is a list of (what, number, first, count):
 
     ("table", id, first entry, entries)    4 bytes each
     ("reg", 0, first register, registers)  2 bytes each
-    ("shm", 0, first byte, words)          4 bytes each
 
-Both only read, apart from choosing what to read. Nothing they do outlasts a restart, and
-both restart the box when they finish. They leave survey.log, survey.map, walk.log and
+Both only read, apart from choosing what to read and keeping the radio awake. Nothing they
+do outlasts a restart. Both stop at the first sign of trouble, and restart the box when they
+finish, or if they get stuck for eight seconds. They leave survey.log, survey.map, walk.log and
 walk.bin on the box.
 
-survey.map is every table, 64 of 1024 words. walk.bin is a series of records: a byte for the
+survey.map is the first 256 entries of each table from 0 to 127, 4 bytes each. walk.bin is a series of records: a byte for the
 phase, counting from 0, a byte for which source (255 for signal strength), the time in ms
 (4 bytes), then the readings. Signal strength is one signed byte of dBm.
 """
@@ -33,15 +33,15 @@ import struct
 import time
 
 PHASES = (("SIT", 20), ("Walk", 20), ("SIT", 20), ("Walk", 20))  # seconds; words must fit the display
-WIDTHS = {"table": 4, "reg": 2, "shm": 4}
+WIDTHS = {"table": 4, "reg": 2}
 BLOCK = 64  # entries read at a time
 
 EROM_POINTER = 0x180000FC
 D11 = 0x812  # the 802.11 core's part number
-# The PHY's (table address, data high, data low) registers, from Linux's brcmsmac driver.
-# This chip's PHY says it is type 12, a later design with no public driver.
-PORTS = (0x455, 0x457, 0x456)
-SHM_BYTES = 0x2000
+TABLES, DEEP = 128, 256
+SKIP = (0x21,)  # needs its clock turned on
+# The chip hung while registers around here were being read over and over
+LAST_REG = 0xAFF
 
 _hw = None  # kept, because the display goes blank if this is garbage collected
 
@@ -86,18 +86,20 @@ def spread(values):
 
 
 class Probe:
-    def __init__(self, radio, strength, nudge, show, log):
+    def __init__(self, radio, strength, nudge, show, log, feed):
         self.radio = radio
         self._strength = strength
         self.nudge = nudge  # sends the router a packet, which it answers at once
         self.show = show  # puts a word on the display
         self.log = log
+        self.feed = feed  # call this at least every eight seconds
         parts = cores(radio.read)
         self.d11 = dict(parts).get(D11)
         if self.d11 is None:
             raise Stop("the 802.11 core isn't listed: %s" % ["%x@%x" % c for c in parts])
         log("chip %08x, 802.11 core at %x, phy version %04x" % (
             radio.read(0x18000000, 4), self.d11, radio.read(self.d11 + 0x3E0, 2)))
+        log("told to stay awake: %s, microcode state: %d" % radio.state(self.d11))
 
     def strength(self):
         """In dBm, or None if the chip gave nonsense."""
@@ -109,11 +111,12 @@ class Probe:
         what, number, first, count = source
         out = bytearray(count * WIDTHS[what])
         for _ in range(5):
+            self.feed()
             if what == "table":
-                ok = self.radio.table(self.d11, PORTS, number, first, out)
-            elif what == "shm":
-                ok = self.radio.shm(self.d11, first, out)
+                ok = self.radio.table(self.d11, number, first, out)
             else:
+                if first + count - 1 > LAST_REG:
+                    raise Stop("register %x isn't safe to read" % (first + count - 1))
                 ok = True
                 for i in range(count):
                     value = self.radio.phy(self.d11, first + i)
@@ -139,6 +142,7 @@ class Probe:
     def check_strength(self):
         values = []
         for _ in range(50):
+            self.feed()
             self.nudge()
             time.sleep_ms(20)
             values.append(self.strength())
@@ -150,30 +154,33 @@ class Probe:
 
     def survey(self, tables_out):
         self.check_strength()
-        self.log("registers that change:")
-        for first in range(0, 0x1000, BLOCK):
-            self.report("reg", 0, first, 12)
-        self.log("shared memory that changes:")
-        if not hasattr(self.radio, "shm"):
-            self.log("skipped, because this firmware is too old to read it")
-        for first in range(0, SHM_BYTES if hasattr(self.radio, "shm") else 0, 4 * BLOCK):
-            self.report("shm", 0, first, 12)
         self.log("tables that change:")
-        for number in range(64):
-            for first in range(0, 1024, BLOCK):
-                looks = self.report("table", number, first, 4)
-                tables_out.write(struct.pack("<%dI" % BLOCK, *looks[0]) if looks else bytes(4 * BLOCK))
+        firsts = set()
+        for number in range(TABLES):
+            for first in range(0, DEEP, BLOCK):
+                looks = () if number in SKIP else self.report("table", number, first, 6)
+                got = struct.pack("<%dI" % BLOCK, *looks[0]) if looks else bytes(4 * BLOCK)
+                tables_out.write(got)
+                if not first:
+                    firsts.add(got)
+            if number == 8:
+                # Tables 0, 1, 2 and 7 are known to be in use and to differ
+                if len(firsts) < 4:
+                    raise Stop("the tables all look the same, so they aren't being read")
+                self.log("tables 0 to 8 have %d different contents" % len(firsts))
+            if number % 16 == 15 and self.strength() is None:
+                raise Stop("the signal strength stopped")
+        self.log("different tables: %d" % len(firsts))
         self.log("RESULT: survey finished")
 
     def report(self, what, number, first, times):
         """Log the entries of one block that change, with their values."""
         looks = self.look((what, number, first, BLOCK), times)
         if len(looks) < 2:
-            self.log("%s %d from %x: couldn't be read" % (what, number, first))
+            self.log("%s %x from %x: couldn't be read" % (what, number, first))
             return looks
         for i in changes(looks):
-            at = first + i * (4 if what == "shm" else 1)
-            self.log("%s %d %x: %s" % (what, number, at, " ".join("%x" % look[i] for look in looks)))
+            self.log("%s %x %x: %s" % (what, number, first + i, " ".join("%x" % look[i] for look in looks)))
         return looks
 
     def walk(self, sources, out, phases):
@@ -182,10 +189,12 @@ class Probe:
                 raise Stop("can't read %s" % (source,))
         self.check_strength()
         self.show("SET")
+        self.feed()
         time.sleep_ms(5000)
         began = time.ticks_ms()
         for phase, (word, seconds) in enumerate(phases):
             self.show(word)
+            self.feed()
             time.sleep_ms(5000)  # to read it and get going
             values = []
             counts = [0] * len(sources)
@@ -195,6 +204,7 @@ class Probe:
                 gone = time.ticks_diff(time.ticks_ms(), start)
                 if gone >= seconds * 1000:
                     break
+                self.feed()
                 self.nudge()
                 time.sleep_ms(5)
                 now = time.ticks_diff(time.ticks_ms(), began)
@@ -272,21 +282,27 @@ def _run(name, data_name, work):
             router = socket.getaddrinfo(wlan.ifconfig()[2], 9)[0][-1]
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
+            failed = [0]
+
             def nudge():
                 try:
                     sock.sendto(b"ledbox", router)
-                except OSError:
-                    pass  # it's busy; the next one will do
+                    failed[0] = 0
+                except OSError as e:
+                    failed[0] += 1  # it can be busy for a moment
+                    if failed[0] > 2:
+                        raise Stop("can't send: %r" % e)
 
             show("WAIT")
             if not _refreshing():
                 raise Stop("the display isn't running")
-            work(Probe(radio, lambda: wlan.status("rssi"), nudge, show, log), out)
+            dog = machine.WDT(timeout=8000)  # restarts the box if this gets stuck
+            work(Probe(radio, lambda: wlan.status("rssi"), nudge, show, log, dog.feed), out)
             show("END")
         except Exception as e:
             log("STOPPED: " + (str(e) if isinstance(e, Stop) else repr(e)))
             show("BAD")
-    time.sleep(5)
+    time.sleep(3)
     machine.reset()  # which restarts the Wi-Fi chip too
 
 
