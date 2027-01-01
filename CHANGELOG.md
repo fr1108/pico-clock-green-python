@@ -1,5 +1,6 @@
 # Change Log
 
+* **2026/12/31**: Change the time in a different way every minute
 * **2026/12/31**: Add the ghost layer, which hides pictures and words that only a camera can see
 * **2026/12/31**: Add Put Out the Light, an artwork that only tells the time in the dark
 * **2026/12/31**: Add ten moving pictures that melt into the time

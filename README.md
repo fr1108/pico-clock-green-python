@@ -26,6 +26,15 @@ should work too, and boards without Wi-Fi can be fed over USB.
 The box joins your Wi-Fi and scrolls its address. Open that on your phone
 (usually <http://ledbox.local>) to send messages, start timers and choose what it shows.
 
+## The clock
+
+Every time the minute changes, the old time turns into the new one in a different way: eaten by a
+snake, sucked into a black hole, towed off by a steam train. There are 30, in a shuffled order, and
+each waits for at least 26 others before it comes round again. If the minute changed while something
+else was showing, it plays when the clock is next on. The middle button plays one now.
+
+To make your own, see `ledbox/changes.py`.
+
 ## Pictures
 
 Ten slow, glowing pictures that melt out of the time and then form it again: `sand`,
@@ -135,7 +144,7 @@ which neuron.
 | Button | Press | Hold |
 | --- | --- | --- |
 | Top | Next mode | Back to rotating |
-| Middle | Next picture; put out the light; next hidden thing; watch the story being thought up; skip a headline; start or pause the timer | New story; reset the timer |
+| Middle | Play a change of the clock; next picture; put out the light; next hidden thing; watch the story being thought up; skip a headline; start or pause the timer | New story; reset the timer |
 | Bottom | Brightness; timer length before it starts | A surprise |
 
 ## Send it things
@@ -208,7 +217,7 @@ python -m http.server -d out
 ```
 
 `gallery.html` there is Put Out the Light in a gallery, with a hand to play it with. `ghost.html` is
-the ghost layer, with a phone to film it with.
+the ghost layer, with a phone to film it with. `changes.html` plays every way the minute changes.
 
 ## Adding a mode
 
@@ -228,6 +237,7 @@ class Hello(Mode):
 | `ledbox/stream.py` | Sending rows of LEDs with PIO and DMA, for the ghost layer |
 | `ledbox/display.py`, `font.py` | Drawing, with 8 brightness levels a dot, and text |
 | `ledbox/modes.py` | What it can show |
+| `ledbox/changes.py`, `changes2.py` | How the clock changes each minute |
 | `ledbox/scenes.py` | The moving pictures |
 | `ledbox/dark.py` | Put Out the Light: reading a hand from the light sensor, and moving the lights |
 | `ledbox/ghost.py` | The ghost layer: what's hidden, and hiding it |

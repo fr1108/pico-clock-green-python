@@ -9,6 +9,7 @@ import time
 from array import array
 
 from . import ghost, scenes
+from .changes2 import Deck
 from .dark import STEP_MS, Flock, Shade
 from .display import FULL, WIDTH, blank
 from .feeds import describe
@@ -51,17 +52,54 @@ def clock_face(box, colon=True):
 
 
 class Clock(Mode):
+    """The time. Whenever it has changed since it was last on screen, the old time turns into
+    the new one, in a different way each time. Middle plays the next way now."""
+
     name = "clock"
+    FRAME_MS = 40
+    READ_MS = 5000  # to show the time for after a change, even if its turn is over
+
+    def __init__(self):
+        self._deck = Deck()
+        self._last = None  # the time last shown, as columns of dots
+        self._play = False
+
+    def middle(self, box):
+        self._play = True
 
     async def show(self, box):
-        for _ in range(box.settings.CLOCK_SECONDS * 2):
+        end = time.ticks_add(time.ticks_ms(), box.settings.CLOCK_SECONDS * 1000)
+        while time.ticks_diff(end, time.ticks_ms()) > 0:
+            now = clock_face(box)
+            if self._play or self._last and self._last != now:
+                old, self._last, self._play = self._last or now, now, False
+                await self._change(box, old, now)
+                read = time.ticks_add(time.ticks_ms(), self.READ_MS)
+                if time.ticks_diff(read, end) > 0:
+                    end = read
+                continue
+            self._last = now
             box.display.draw(clock_face(box, time.localtime()[5] % 2 == 0))
-            await asyncio.sleep_ms(500)
+            await asyncio.sleep_ms(100)
         room = box.hw.temperature()
         if room is not None:
             box.display.light("C", True)
             box.display.centre(render_number(round(room)))
             await asyncio.sleep(3)
+
+    async def _change(self, box, old, new):
+        _, change, length = self._deck.deal()
+        draw = change(old, new)
+        start = time.ticks_ms()
+        while not self._play:  # pressing middle again goes on to the next
+            now = time.ticks_ms()
+            t = time.ticks_diff(now, start)
+            if t >= length:
+                break
+            light = blank()
+            draw(t, light)
+            box.display.paint(scenes.levels(light))
+            await asyncio.sleep_ms(max(5, self.FRAME_MS - time.ticks_diff(time.ticks_ms(), now)))
 
 
 def _ramp(t, start, ms):

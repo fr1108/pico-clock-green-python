@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Minute changes</title>
+<meta name="claude:search" content="A mockup of a green LED matrix clock that turns each minute into the next with a different animation: a snake, a black hole, a steam train, falling blocks and more, 30 in all. The person watches them play in turn, picks one to replay, and stars favourites to copy as a list. A black LED clock sits on a coral wall above a grid of small LED previews. Also a gallery of dot-matrix clock transitions.">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@450;700&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#f0694b;color:#260d07;color-scheme:light;font:450 17px/1.5 Saira,"Segoe UI",sans-serif;overflow-x:clip}
+header,main,#box,#bar{max-width:1040px;margin:auto;padding:0 20px}
+header{padding-block:26px 22px}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.05;margin:0 0 6px}
+p{margin:0;max-width:62ch}
+#case{background:linear-gradient(#26282a,#131415);border-radius:14px;padding:14px;box-shadow:inset 0 2px 0 #55585a,0 22px 0 -8px #0003}
+canvas{display:block;width:100%;background:#060807;border-radius:6px}
+#shelf{height:44px;background:linear-gradient(#7a2614,#9c3822);margin-top:-2px}
+#desk{background:#7a2614;color:#fff}
+#bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding-block:4px 18px}
+#now{flex:1 1 260px;min-height:3em;line-height:1.3}#now b{display:block;font-size:22px}
+button{font:inherit;color:inherit;cursor:pointer;border:0}
+#bar button{min-height:44px;padding:6px 15px;border-radius:8px;background:#fff;color:#260d07}
+#bar button[aria-pressed=true]{background:#260d07;color:#fff}
+#floor{background:#ffd9c7;padding:26px 0 48px}
+#picks{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin-bottom:18px}
+#picks p{flex:1 1 300px;max-width:none}
+#copy{min-height:44px;padding:6px 15px;border-radius:8px;background:#260d07;color:#fff}#copy:disabled{opacity:.45;cursor:default}
+ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(max(150px,22%),1fr));gap:14px}
+li{position:relative;background:#fff;border-radius:10px;overflow:hidden}
+li.on{outline:4px solid #260d07}
+.play{display:flex;flex-direction:column;width:100%;height:100%;padding:0;background:none;text-align:start}
+.play canvas{border-radius:0}
+.play span{display:block;padding:8px 52px 12px 12px;font-size:15px;line-height:1.35}.play b{display:block;font-size:17px}
+.star{position:absolute;right:2px;bottom:4px;width:46px;height:46px;background:none;padding:10px}
+.star svg{width:26px;height:26px;fill:none;stroke:#260d07;stroke-width:1.8;display:block}
+.star[aria-pressed=true] svg{fill:#f0694b}
+:focus-visible{outline:3px solid #1265d8;outline-offset:2px}
+</style></head><body>
+<header><h1>Every minute, a different change</h1>
+<p>This is the clock's own code. Here a minute lasts a few seconds, so you can watch them all.</p></header>
+<div id="box"><div id="case"><canvas id="led" role="img" aria-label="The clock's LED display"></canvas></div></div>
+<div id="shelf"></div>
+<div id="desk"><div id="bar"><div id="now" role="status">Starting the clock…</div>
+<button id="run" aria-pressed="false">Pause</button><button id="real" aria-pressed="false">Real minutes</button></div></div>
+<div id="floor"><main>
+<div id="picks"><p id="chosen"></p><button id="copy" disabled>Copy my favourites</button></div>
+<ul id="list"></ul>
+</main></div>
+<script type="module">
+const $=id=>document.getElementById(id);
+const ABOUT={
+snake:['Snake','Eats the old time and leaves the new one behind it.'],
+pacman:['Pac-Man','Eats the old time, chased by a ghost bringing the new one.'],
+hole:['Black hole','Everything spirals in. Then it bursts.'],
+burst:['Explosion','The time blows apart and the pieces come back changed.'],
+matrix:['Digital rain','Washes the old time away.'],
+life:['Game of Life','The old time comes alive, then the new one’s life plays backwards.'],
+pong:['Pong','One shot rubs out the old time, the next draws the new.'],
+ship:['Space battle','A ship shoots the time down and the next marches in.'],
+reels:['Fruit machine','The reels always land on the time.'],
+flip:['Flip cards','The digits turn over one by one.'],
+tunnel:['Fly-through','The time rushes past you, and the next comes up from far away.'],
+water:['Flood','The time is different when the water goes down.'],
+burn:['Fire','It burns away, and the new time glows in the ashes.'],
+storm:['Lightning','Three strikes, and it has changed.'],
+glitch:['Glitch','The signal breaks up.'],
+bars:['Music','The time jumps into a burst of sound levels.'],
+swarm:['Fireflies','The dots take off, drift and settle somewhere new.'],
+tilt:['Tilt','Every dot slides down to one end, then back.'],
+drop:['Knock-out','New digits land on the old ones and bounce.'],
+radar:['Radar','One sweep loses the old time, the next finds the new.'],
+pen:['Handwriting','A spark writes out the new time.'],
+comet:['Comet','Blows the old time away. The new one is in its dust.'],
+melt:['Melt','The old time runs down the screen.'],
+zip:['Zip','Rows slide past each other in opposite directions.'],
+train:['Steam train','Pushes the old time off and pulls in the new.'],
+blocks:['Falling blocks','The rows clear and the new time stacks up.'],
+ripple:['Pond','A stone drops in. The new time is under the first wave.'],
+pulse:['Heartbeat','The old time flatlines, then it comes back as the new.'],
+torch:['Torch','The lights go out and someone looks for the time.'],
+rocket:['Lift-off','The old digits blast off and the new ones land.'],
+};
+const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],side=['Move','Alarm','Count ↓','°F  °C','AM PM','Count ↑','Hourly','Auto'];
+const cv=$('led'),g=cv.getContext('2d'),back=document.createElement('canvas');
+let P=0,X=0,Y=0,lamp,frame=new Uint8Array(154);
+const print=(y,x)=>y===0&&x>1&&(x-2)%3===0;  // no LED in these columns of the top row
+function glow(p){
+  const c=document.createElement('canvas'),s=c.width=c.height=Math.ceil(p*3.4),l=c.getContext('2d'),m=s/2;
+  const halo=l.createRadialGradient(m,m,p*.2,m,m,m);
+  halo.addColorStop(0,'rgba(60,255,90,.42)');halo.addColorStop(.35,'rgba(40,230,80,.13)');halo.addColorStop(1,'rgba(20,200,60,0)');
+  l.fillStyle=halo;l.fillRect(0,0,s,s);
+  const core=l.createRadialGradient(m,m,0,m,m,p*.38);
+  core.addColorStop(0,'#f2fff0');core.addColorStop(.45,'#a6ffa0');core.addColorStop(.85,'#4dfa62');core.addColorStop(1,'rgba(50,240,80,0)');
+  l.fillStyle=core;l.beginPath();l.arc(m,m,p*.4,0,7);l.fill();return c}
+function dots(c,f,p,x0,y0,l){
+  c.globalCompositeOperation='lighter';
+  // Eyes see half the light as much more than half as bright.
+  f.forEach((v,i)=>{if(v){c.globalAlpha=Math.pow(v/7,.6);c.drawImage(l,x0+i%22*p-l.width/2,y0+(i/22|0)*p-l.width/2)}});
+  c.globalAlpha=1;c.globalCompositeOperation='source-over'}
+function layout(){
+  const w=Math.round(cv.clientWidth*devicePixelRatio);if(!w)return;
+  P=w/27.4;X=P*3.7;Y=P*1.7;lamp=glow(P);
+  cv.width=back.width=w;cv.height=back.height=Math.round(P*9.8);
+  const b=back.getContext('2d');b.fillStyle='#060807';b.fillRect(0,0,w,cv.height);
+  b.font=`700 ${P*.5}px Saira,sans-serif`;b.textBaseline='middle';b.fillStyle='#a9b4ac';b.textAlign='center';
+  days.forEach((d,i)=>b.fillText(d,X+(3.5+3*i)*P,P*.75));
+  b.textAlign='right';side.forEach((t,i)=>b.fillText(t,X-P*.75,Y+i*P));
+  for(let y=0;y<8;y++)for(let x=0;x<24;x++)if(!print(y,x)){
+    const cx=X+x*P,cy=Y+y*P,f=b.createRadialGradient(cx-P*.1,cy-P*.12,0,cx,cy,P*.38);
+    f.addColorStop(0,'#26332a');f.addColorStop(.7,'#141c16');f.addColorStop(1,'#0b100c');
+    b.fillStyle=f;b.beginPath();b.arc(cx,cy,P*.37,0,7);b.fill()}
+  paint()}
+function paint(){
+  if(!P)return;
+  g.drawImage(back,0,0);
+  g.globalCompositeOperation='lighter';
+  const d=3+3*((new Date().getDay()+6)%7);
+  for(const x of [d,d+1])g.drawImage(lamp,X+x*P-lamp.width/2,Y-lamp.width/2);
+  g.globalCompositeOperation='source-over';
+  dots(g,frame,P,X+2*P,Y+P,lamp)}
+const ro=new ResizeObserver(layout);ro.observe(cv);document.fonts?.ready.then(layout);
+
+const names=Object.keys(ABOUT),KEY='minute-change-favourites';
+let stars=[];try{stars=JSON.parse(localStorage.getItem(KEY)||'[]').filter(n=>ABOUT[n])}catch{}
+$('list').innerHTML=names.map(n=>`<li id="c-${n}"><button class="play" id="p-${n}"><canvas aria-hidden="true"></canvas><span><b>${ABOUT[n][0]}</b>${ABOUT[n][1]}</span></button><button class="star" id="s-${n}" aria-label="Favourite: ${ABOUT[n][0]}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2 6.4 20.3l1.2-6.3L3 9.6l6.3-.8z"/></svg></button></li>`).join('');
+const list=()=>names.filter(n=>stars.includes(n)).map(n=>ABOUT[n][0]).join(', ');
+function starred(){
+  names.forEach(n=>$('s-'+n).ariaPressed=stars.includes(n));
+  $('chosen').textContent=stars.length?'Your favourites: '+list():'Tap one to play it. Star the ones you like best.';
+  $('copy').disabled=!stars.length;$('copy').textContent='Copy my favourites'}
+starred();
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(list());$('copy').textContent='Copied'}catch{$('copy').textContent='Select the list to copy it'}};
+
+try{
+  const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(u+' '+r.status);return r};
+  const [{loadMicroPython},files]=await Promise.all([import('./micropython.mjs'),get('firmware.json').then(r=>r.json())]);
+  const mp=await loadMicroPython({url:new URL('micropython.wasm',document.baseURI).href,heapsize:2e6});
+  mp.FS.mkdir('/ledbox');
+  for(const [n,text] of Object.entries(files))if(n.startsWith('ledbox/'))mp.FS.writeFile('/'+n,text);
+  mp.runPython(`
+import sys, random
+sys.path.insert(0, "/")
+random.seed(${Date.now()&0x3FFFFFFF})
+from ledbox.changes2 import CHANGES
+from ledbox.font import render_time
+from ledbox.scenes import levels
+ways = {name: (change, length) for name, change, length in CHANGES}
+draw = None
+def begin(name, h, m, h2, m2):
+    global draw
+    draw = ways[name][0](render_time(h, m), render_time(h2, m2))
+    return ways[name][1]
+def frame(t):
+    light = bytearray(154)
+    draw(t, light)
+    return "".join(str(v) for v in levels(light))
+def plain(h, m, colon):
+    c = render_time(h, m, colon)
+    return "".join("7" if x >> y & 1 else "0" for y in range(7) for x in c)
+def ready():
+    return " ".join(ways)
+`);
+  const {begin,frame:at,plain,ready}=Object.fromEntries(['begin','frame','plain','ready'].map(n=>[n,mp.globals.get(n)]));
+  if(ready().split(' ').sort().join()!==[...names].sort().join())console.warn('This page and the clock know different changes');
+  const bits=s=>Uint8Array.from(s,Number);
+  let clock=new Date(),playing=null,length=0,began=0,next=0,due=performance.now()+1500,going=!matchMedia('(prefers-reduced-motion:reduce)').matches,real=false,last=0;
+  const MIDDLE={snake:.45,torch:.42,storm:.18,burst:.32,hole:.4,flip:.33,drop:.42,water:.27,burn:.4,bars:.45,matrix:.28,pen:.55,comet:.35,rocket:.22,glitch:.45,tunnel:.6,pulse:.38,blocks:.6};
+  for(const n of names){  // a still from the middle of each
+    let f;const end=MIDDLE[n]||.45,ms=begin(n,12,34,12,35);
+    for(let t=0;t<=ms*end;t+=80)f=at(Math.round(t));
+    const c=$('p-'+n).firstChild,p=20,k=c.getContext('2d');c.width=23*p;c.height=8*p;
+    k.fillStyle='#060807';k.fillRect(0,0,c.width,c.height);k.fillStyle='#141c16';
+    for(let i=0;i<154;i++){k.beginPath();k.arc((1+i%22)*p,(1+(i/22|0))*p,p*.37,0,7);k.fill()}
+    dots(k,bits(f),p,p,p,glow(p))}
+  const say=(a,b)=>{const e=document.createElement('b');e.textContent=a;$('now').replaceChildren(e,b)};
+  const mark=n=>names.forEach(m=>$('c-'+m).className=m===n?'on':'');
+  function play(n,now){
+    clock=real?new Date():new Date(+clock+60000);
+    const was=new Date(+clock-60000);
+    length=begin(n,was.getHours(),was.getMinutes(),clock.getHours(),clock.getMinutes());
+    playing=n;began=now;next=(names.indexOf(n)+1)%names.length;mark(n);say(...ABOUT[n])}
+  function buttons(){$('run').textContent=going?'Pause':'Play them all';$('real').ariaPressed=real}
+  buttons();say('Ready','Press Play them all, or pick one below.');
+  names.forEach(n=>{
+    $('p-'+n).onclick=()=>{play(n,performance.now());if(cv.getBoundingClientRect().bottom<60)cv.scrollIntoView({block:'center',behavior:'smooth'})};
+    $('s-'+n).onclick=()=>{stars=stars.includes(n)?stars.filter(m=>m!==n):[...stars,n];try{localStorage.setItem(KEY,JSON.stringify(stars))}catch{}starred()}});
+  $('run').onclick=()=>{going=!going;due=0;buttons()};
+  $('real').onclick=()=>{real=!real;clock=new Date();playing=null;mark();going=true;due=performance.now()+1500;buttons();
+    say(real?'Real minutes':'Fast minutes',real?'The next change is when the minute changes, as on the clock.':'A minute every few seconds.')};
+  function tick(now){
+    requestAnimationFrame(tick);
+    if(now-last<38)return;last=now;
+    if(playing){
+      const t=Math.round(now-began);
+      if(t<length)frame=bits(at(t));else{playing=null;due=now+1900}
+    }
+    if(!playing){
+      const d=new Date();
+      if(going&&(real?d.getMinutes()!==clock.getMinutes():now>=due)){play(real?names[Math.random()*names.length|0]:names[next],now);return}
+      frame=bits(plain(clock.getHours(),clock.getMinutes(),d.getSeconds()%2===0));
+    }
+    paint()}
+  requestAnimationFrame(tick);
+}catch(e){$('now').textContent="The mockup couldn't start: "+e.message;console.error(e)}
+</script></body></html>
