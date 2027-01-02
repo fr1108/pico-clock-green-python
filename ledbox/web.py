@@ -56,7 +56,7 @@ function row(id,items,key,now,names={}){
 }
 function draw(s){
   row('modes',s.modes,'mode',s.mode,{auto:'clock + visits',clock:'just the clock'});
-  row('faces',s.faces,'face',s.face,{mega:'mega: a new one each minute',blast:'explosion',drums:'number drums',studio:'studio clock',alarm:'80s alarm clock'});
+  row('faces',s.faces,'face',s.face,{mega:'mega: a new one each minute',blast:'explosion',drums:'number drums',studio:'studio clock',alarm:'80s alarm clock',cycles:'light cycles',scope:'oscilloscope',etch:'etch a sketch',laser:'laser cutter'});
   row('pictures',s.pictures,'art',s.picture);
   row('rates',[100,120,120.5,125,150,240],'ghost_hz',s.ghost_hz);
   $('hz').textContent=s.ghost_hz.toFixed(2);$('tune').value=s.ghost_hz;

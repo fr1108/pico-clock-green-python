@@ -14,7 +14,7 @@ from array import array
 
 from fake import FakeHardware
 from ledbox import box as box_module
-from ledbox import alive, changes2, eggs, faces, faces2, feeds, font, ghost, modes, net, settings, web
+from ledbox import alive, changes2, eggs, faces, faces2, faces3, feeds, font, ghost, mega, modes, net, settings, web
 
 box_module.STATE_FILE = "/tmp/ledbox-test-state.json"
 
@@ -453,14 +453,14 @@ def test_living_time_is_easy_to_read():
 
 def test_faces_tell_the_time():
     """Over a minute, each face has all of the right dots bright on average, and the rest dim."""
-    for name, Look in faces2.FACES[1:]:
+    for name, Look in mega.FACES[1:]:
         for h, m in ((12, 34), (23, 59), (9, 9), (0, 0)):
             look = Look()
             total, clear, frames = [0] * 154, 0, 0
             want = dots(look.face(h, m))
             middle = lambda i: 9 <= i % 22 <= 12
             # The bats and the snake have the edges to themselves
-            edge = lambda i: name in ("pong", "snake", "studio") and (i % 22 in (0, 1, 21, 20) or i // 22 in (0, 6))
+            edge = lambda i: name in ("pong", "snake", "studio", "cycles") and (i % 22 in (0, 1, 21, 20) or i // 22 in (0, 6))
             lit = [i for i, w in enumerate(want) if w and not middle(i)]
             unlit = [i for i, w in enumerate(want) if not w and not middle(i) and not edge(i)]
             for ms in range(0, 54000, 130):
@@ -472,14 +472,14 @@ def test_faces_tell_the_time():
                 frames += 1
             on, off = min(total[i] // frames for i in lit), max(total[i] // frames for i in unlit)
             assert on >= 90 and on > 1.6 * off, (name, h, m, on, off)
-            least = {"melt": 0.7, "blast": 0.7, "tetris": 0.45, "bricks": 0.5, "dance": 0.5}.get(name, 0.97)
+            least = {"melt": 0.7, "blast": 0.7, "tetris": 0.45, "bricks": 0.5, "dance": 0.5, "scope": 0.75, "etch": 0.75, "printer": 0.75, "laser": 0.75, "magnet": 0.75}.get(name, 0.9 if isinstance(look, faces3.Sweep) else 0.97)
             assert clear > least * frames, (name, h, m, clear / frames)
     assert faces.Drums(False).digits(0, 5) == (1, 2, 0, 5) and faces.Drums(False).hour(13) == 1
 
 
 def test_faces_change_on_time():
     """Whatever the hour, and however long they were away, they end up right, and play as well."""
-    for name, Look in faces2.FACES:
+    for name, Look in mega.FACES:
         for h, m, away in ((12, 34, 0), (12, 59, 0), (23, 59, 0), (23, 50, 30), (8, 20, 500)):
             look = Look()
             t = faces.TICKS - 62000  # the count starts again in the middle
@@ -502,28 +502,75 @@ def test_faces_change_on_time():
 
 def test_mega_goes_round_them_all():
     """A different face each minute, and each change starts and ends on the right time."""
-    mega = faces2.Mega()
+    mix = mega.Mega()
     looks, t = [], 0
-    for n in range(40):
+    for n in range(70):
         h, m = faces._after(22, 50, n)
-        before = mega._act and mega._act.face(*mega._now)
+        before = mix._act and mix._act.face(*mix._now)
         for ms in list(range(0, 6000, 40)) + list(range(6000, 60000, 2000)):
             light = bytearray(154)
-            mega.draw(light, t + ms, h, m, ms)
-            if before and mega._change and ms in (0, mega._length // 40 * 40):
+            mix.draw(light, t + ms, h, m, ms)
+            if before and mix._change and ms in (0, mix._length // 40 * 40):
                 # Some are still settling, or have just begun, so most of it will do
-                want = [i for i, w in enumerate(dots(before if ms == 0 else mega._act.face(h, m))) if w]
-                assert sum(light[i] > 60 for i in want) > 0.6 * len(want), (type(mega._act), ms)
-        looks.append(type(mega._act).__name__)
+                want = [i for i, w in enumerate(dots(before if ms == 0 else mix._act.face(h, m))) if w]
+                assert sum(light[i] > 60 for i in want) > 0.6 * len(want), (type(mix._act), ms)
+        looks.append(type(mix._act).__name__)
         t += 60000
-    assert len(set(looks)) == len(faces2.FACES) and "Living" in looks
-    for n in range(len(looks) - 8):
-        assert len(set(looks[n:n + 9])) == 9, looks[n:n + 9]
-    mega.play(t)  # goes on at once, in the same minute
-    act = mega._act
-    assert mega.busy(t)
-    mega.draw(bytearray(154), t, h, m, 30000)
-    assert mega._act is not act and mega._change
+    assert len(set(looks)) == len(mega.FACES) and "Living" in looks
+    for n in range(len(looks) - 17):
+        assert len(set(looks[n:n + 18])) == 18, looks[n:n + 18]
+    mix.play(t)  # goes on at once, in the same minute
+    act = mix._act
+    assert mix.busy(t)
+    mix.draw(bytearray(154), t, h, m, 30000)
+    assert mix._act is not act and mix.busy(t)
+
+
+def test_radar_sweeps_in_the_new_time():
+    """Dots change only as the hand reaches them, by itself and after another face in mega."""
+    def check(draw, old, new):
+        for ms in range(0, 4400, 40):
+            light = bytearray(154)
+            draw(light, ms)
+            if ms == 480:  # the hand has only just set off, so the hours are as they were
+                assert all(light[i] >= 90 for i, w in enumerate(dots(old)) if w and i % 22 < 9)
+        assert all(light[i] >= 90 for i, w in enumerate(dots(new)) if w and not 9 < i % 22 < 12)
+
+    radar = faces3.Radar()
+    for ms in range(50000, 60000, 40):
+        radar.draw(bytearray(154), ms, 12, 59, ms)
+    check(lambda light, ms: radar.draw(light, 60000 + ms, 13, 0, ms), radar.face(12, 59), radar.face(13, 0))
+
+    mix = mega.Mega()
+    mix.draw(bytearray(154), 0, 12, 59, 59000)
+    mix._act, mix._waiting = faces.Alarm(), [faces3.Radar] * 3
+    old = mix._act.face(12, 59)
+    check(lambda light, ms: mix.draw(light, 1000 + ms, 13, 0, ms), old, radar.face(13, 0))
+
+
+def test_machines_make_the_new_time():
+    """In mega they start from the face before, and end on the new time. One always crashes in time."""
+    for name, Look in mega.FACES:
+        if name in ("scope", "etch", "printer", "laser", "magnet"):
+            mix = mega.Mega()
+            mix.draw(bytearray(154), 0, 12, 59, 59000)
+            mix._act, mix._waiting = faces.Alarm(), [Look] * 3
+            old, new = mix._act.face(12, 59), Look().face(13, 0)
+            for ms in range(0, 6500, 40):
+                light = bytearray(154)
+                mix.draw(light, 1000 + ms, 13, 0, ms)
+                assert ms >= Look.LASTS or mix.busy(1000 + ms)
+                if ms in (0, 6480):
+                    want = [i for i, w in enumerate(dots(new if ms else old)) if w and not 9 < i % 22 < 12]
+                    assert sum(light[i] >= 90 for i in want) > 0.8 * len(want), (name, ms)
+    bikes = faces3.Cycles()
+    crashes = 0
+    for ms in range(0, 60000, 40):
+        was = bikes._crash
+        bikes.draw(bytearray(154), ms, 12, 34, ms)
+        crashes += was is None and bikes._crash is not None
+        assert all(p in bikes._free for _, wall in bikes._bikes for p in wall)
+    assert crashes >= 2, crashes
 
 
 def test_snake_keeps_off_the_time():
@@ -558,7 +605,7 @@ async def test_choosing_a_face():
         for name in ("mega", "living"):
             await press(box, 1, 700)
             assert box.face == name
-        for name in faces2.NAMES + ["living"]:
+        for name in mega.NAMES + ["living"]:
             box.command({"face": name})
             await asyncio.sleep_ms(60)
             assert box.status()["face"] == name and box.pinned is None, name

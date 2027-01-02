@@ -8,7 +8,7 @@ import asyncio
 import time
 from array import array
 
-from . import faces2, ghost, scenes
+from . import ghost, mega, scenes
 from .alive import Face
 from .changes2 import Deck
 from .dark import STEP_MS, Flock, Shade
@@ -87,7 +87,7 @@ class Clock(Mode):
         self._play = True
 
     def hold_middle(self, box):
-        box.wear(faces2.LIVING if box.face == faces2.USUAL else faces2.USUAL)
+        box.wear(mega.LIVING if box.face == mega.USUAL else mega.USUAL)
 
     def _over(self, box, end, now, second):
         """Whether to make way for something else."""
@@ -97,7 +97,7 @@ class Clock(Mode):
 
     async def show(self, box):
         end = time.ticks_add(time.ticks_ms(), box.settings.CLOCK_SECONDS * 1000)
-        while await (self._living if box.face == faces2.LIVING else self._other)(box, end):
+        while await (self._living if box.face == mega.LIVING else self._other)(box, end):
             pass  # until its turn is over, as another look was chosen
         room = box.hw.temperature()
         if room is not None:
@@ -106,10 +106,10 @@ class Clock(Mode):
             await asyncio.sleep(3)
 
     async def _other(self, box, end):
-        """Show one of the looks in faces.py or faces2.py. True if another was chosen, or False if its turn is over."""
+        """Show one of the looks in mega.py. True if another was chosen, or False if its turn is over."""
         name = box.face
         if name != self._name:
-            self._look, self._name = dict(faces2.FACES)[name](box.settings.HOUR_24), name
+            self._look, self._name = dict(mega.FACES)[name](box.settings.HOUR_24), name
             self._play = False
             self._look.enter(time.ticks_ms())
         look = self._look
@@ -142,7 +142,7 @@ class Clock(Mode):
         self._name = self._look = None
         moment = None  # the hour, minute and second on screen
         beat = 0  # when the second began
-        while box.face == faces2.LIVING:
+        while box.face == mega.LIVING:
             now = time.ticks_ms()
             t = time.localtime()
             second = t[5]
@@ -177,7 +177,7 @@ class Clock(Mode):
         _, change, length = self._deck.deal()
         draw = change(old, new)
         start = time.ticks_ms()
-        while not self._play and box.face == faces2.LIVING:  # middle again goes on to the next
+        while not self._play and box.face == mega.LIVING:  # middle again goes on to the next
             now = time.ticks_ms()
             t = time.ticks_diff(now, start)
             if t >= length:

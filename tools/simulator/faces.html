@@ -21,7 +21,7 @@ button{font:inherit;color:#10202c;cursor:pointer;border:0;min-height:44px;paddin
 button[aria-pressed=true]{background:#10202c;color:#fff}
 button:disabled{opacity:.45;cursor:default}
 #floor{background:#eef3f6;padding:30px 0 52px}
-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px}
 main button{display:flex;flex-direction:column;background:#d5e0e7;text-align:left;padding:14px 18px 16px;line-height:1.4}
 main b{display:block;font-size:22px;line-height:1.25}
 main .now{box-shadow:inset 0 0 0 3px #10202c}
@@ -49,7 +49,18 @@ const FACES={  // name, what it does, what the middle button does, wall
   pong:['Pong','The time is the score. Every minute, someone misses.','A second ball','#a5d0c0'],
   drums:['Number drums','Like an old petrol pump. The next number creeps up, then rolls into place.','Spinning the drums','#e9cf7a'],
   studio:['Studio clock','A line of light goes round the edge once a minute.','A light round the edge','#c3cbd6'],
-  alarm:['80s alarm clock','A bedside clock radio, with the unlit segments just showing.','Testing the segments','#d3b9a2']};
+  alarm:['80s alarm clock','A bedside clock radio, with the unlit segments just showing.','Testing the segments','#d3b9a2'],
+  radar:['Radar','A hand sweeps round, lighting up the time and bringing in each new one.','Blips','#9fd0b0'],
+  lighthouse:['Lighthouse','A wide beam swings across in the dark.','','#9db4d6'],
+  scanner:['Red-eye scanner','A light goes from side to side, leaving a trail over the time.','','#e79a92'],
+  sonar:['Submarine sonar','A ping spreads out from the middle, and the time echoes.','','#8fc4cc'],
+  cycles:['Light cycles','Two bikes race round the time, leaving walls, until one crashes.','Crash','#94c9e8'],
+  pinball:['Pinball','A ball pings about, and each digit flashes when it is hit.','Another ball','#f0c27a'],
+  scope:['Oscilloscope','The time flattens into a running wave, which bends into the time again.','Making a wave','#a8d6c4'],
+  etch:['Etch A Sketch','One line draws the time. Then it is shaken until it is gone.','Shaking it','#ec9a8a'],
+  printer:['Dot-matrix printer','A print head goes to and fro, printing the time row by row.','Printing','#d8d2c0'],
+  laser:['Laser cutter','A laser cuts the time out of a metal plate, with sparks flying.','Cutting','#b9bfc9'],
+  magnet:['Magnet','Iron filings crawl about, then snap into the time.','Magnet on','#c4b4dc']};
 const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],side=['Move','Alarm','Count ↓','°F  °C','AM PM','Count ↑','Hourly','Auto'];
 let rows=Array(24).fill(0),dirty=true,paused=false;
 const back=document.createElement('canvas'),lamp=document.createElement('canvas');
@@ -111,9 +122,9 @@ try{
 import sys
 sys.path.insert(0, "/")
 import sim
-from ledbox import faces2
-NAMES = {Look: name for name, Look in faces2.FACES}
-NAMES[faces2.Living] = "living"
+from ledbox import mega
+NAMES = {Look: name for name, Look in mega.FACES}
+NAMES[mega.Living] = "living"
 def play():
     sim.box.modes["clock"].middle(sim.box)
 def looking():
