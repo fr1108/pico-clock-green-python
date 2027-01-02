@@ -28,12 +28,26 @@ The box joins your Wi-Fi and scrolls its address. Open that on your phone
 
 ## The clock
 
+The time is the main thing it shows. Light is always moving through the digits, in one of six ways
+that changes each minute. The weather outside happens to them too: rain runs down them, snow piles
+up on top, mist drifts across, and wind blows specks past. In the last 5 seconds of a minute, the
+digits that are about to change tremble, throb or draw in specks, or a fuse burns along the bottom.
+
+**Just the clock:** press the top button until it says `clock`, or choose "just the clock" on the
+control page. Then it's only the time and its animations: no temperature, news, pictures or notices
+about Wi-Fi and updates. Messages you send still show, and so does the timer. It stays that way after
+a restart. Hold the top button to go back.
+
+**Clock and visits:** otherwise, the clock has about two and a half minutes at a time, and something
+else from `ROTATION` has a short turn in between. Visits start soon after the minute changes, so most
+are over before it changes again. `CLOCK_SECONDS` in `config.py` makes the clock's turns longer or shorter.
+
 Every time the minute changes, the old time turns into the new one in a different way: eaten by a
 snake, sucked into a black hole, towed off by a steam train. There are 30, in a shuffled order, and
 each waits for at least 26 others before it comes round again. If the minute changed while something
 else was showing, it plays when the clock is next on. The middle button plays one now.
 
-To make your own, see `ledbox/changes.py`.
+To make your own, see `ledbox/changes.py`, or `ledbox/alive.py` for the rest of the minute.
 
 ## Pictures
 
@@ -217,7 +231,8 @@ python -m http.server -d out
 ```
 
 `gallery.html` there is Put Out the Light in a gallery, with a hand to play it with. `ghost.html` is
-the ghost layer, with a phone to film it with. `changes.html` plays every way the minute changes.
+the ghost layer, with a phone to film it with. `changes.html` plays every way the minute changes, and `clock.html` is the
+clock in all weathers.
 
 ## Adding a mode
 
@@ -237,6 +252,7 @@ class Hello(Mode):
 | `ledbox/stream.py` | Sending rows of LEDs with PIO and DMA, for the ghost layer |
 | `ledbox/display.py`, `font.py` | Drawing, with 8 brightness levels a dot, and text |
 | `ledbox/modes.py` | What it can show |
+| `ledbox/alive.py` | Light, weather and build-ups in the digits between changes |
 | `ledbox/changes.py`, `changes2.py` | How the clock changes each minute |
 | `ledbox/scenes.py` | The moving pictures |
 | `ledbox/dark.py` | Put Out the Light: reading a hand from the light sensor, and moving the lights |

@@ -14,7 +14,7 @@ from array import array
 
 from fake import FakeHardware
 from ledbox import box as box_module
-from ledbox import changes2, eggs, feeds, font, ghost, modes, net, settings, web
+from ledbox import alive, changes2, eggs, feeds, font, ghost, modes, net, settings, web
 
 box_module.STATE_FILE = "/tmp/ledbox-test-state.json"
 try:
@@ -360,8 +360,10 @@ async def test_clock_changes():
 
     def plain(box, minute):
         want = dots(font.render_time(14, minute))
-        return all((box.hw.rows[p + y + 1] >> (x + 2) & 1) == (want[y * 22 + x] > 0)
-                   for p in (0, 8, 16) for y in range(7) for x in range(22))
+        rows = box.hw.rows
+        lit = [(rows[y + 1] | rows[y + 9] | rows[y + 17]) >> (x + 2) & 1 for y in range(7) for x in range(22)]
+        extra = sum(1 for v, w in zip(lit, want) if v and not w)  # a few sparks may be going up
+        return extra <= 8 and all(v for v, w in zip(lit, want) if w)
 
     dealt = []
 
@@ -403,6 +405,103 @@ async def test_clock_changes():
         await running(new_box(), check)
     finally:
         modes.time = time
+
+
+def test_living_time_is_easy_to_read():
+    """Every mood, sort of weather and build-up, for several times."""
+    from ledbox import scenes
+
+    code = {"clear": 0, "rain": 61, "heavy rain": 65, "storm": 95, "snow": 73, "fog": 45, "wind": 1}
+    times = [(font.render_time(h, m), font.render_time(h, m + 1)) for h, m in ((12, 34), (9, 58), (20, 8), (1, 11))]
+    for weather, c in code.items():
+        for n, (name, mood) in enumerate(alive.MOODS):
+            face = alive.Face()
+            face.mood = mood
+            face.weather({"code": c, "wind": 50 if weather == "wind" else 10})
+            now, after = times[n % len(times)]
+            total = [0] * 154
+            for t in range(0, 54000, 50 if weather == "storm" else 200):
+                light = bytearray(154)
+                face.draw(light, t, now, t % 1000, 60000 - t, after)
+                assert len(light) == 154
+                if t >= 4000:
+                    total = [a + b for a, b in zip(total, light)]
+                    frames = t
+            frames = (frames - 4000) // (50 if weather == "storm" else 200) + 1
+            want = dots(face.squeeze(now))
+            on = [v // frames for i, (v, w) in enumerate(zip(total, want)) if w and i % 22 not in alive.COLON]
+            off = [v // frames for v, w in zip(total, want) if not w]
+            assert min(on) >= alive.LOW and max(off) <= 64, (weather, name, min(on), max(off))
+            assert face.sky == {"rain": 1, "heavy rain": 1, "storm": 1, "snow": 1}.get(weather, 0)
+    for name, build in alive.BUILDS:
+        for now, after in times:
+            another, alive._another = alive._another, lambda things, last: build
+            face = alive.Face()
+            face.mood = alive.moon
+            try:
+                for t in range(0, 5000, 50):
+                    light = bytearray(154)
+                    face.draw(light, t, now, t % 1000, 5000 - t, after)
+                    for x in (0, 1, 2, 3):  # nothing much happens to digits that will stay the same
+                        if name != "fuse" and now[x] == after[x] and name != "gather":
+                            assert [light[y * 22 + x] > 0 for y in range(7)] == [now[x] >> y & 1 > 0 for y in range(7)]
+            finally:
+                alive._another = another
+
+
+def test_weather_outside():
+    def kind(code, wind=5):
+        found = alive.outside({"code": code, "wind": wind})
+        return found and found[0]
+
+    assert alive.outside(None) is None and kind(0) is None and kind(3) is None
+    assert kind(2, 40) is alive.gusts and kind(45) is alive.fog
+    assert kind(51) is kind(67) is kind(80) is kind(82) is alive.rain
+    assert kind(71) is kind(77) is kind(85) is alive.snow and kind(99) is alive.storm
+
+
+async def test_just_the_clock():
+    """Once it's picked, nothing else comes up by itself, and it's still picked after a restart."""
+    async def check(box):
+        box.hw.temperature = lambda: 1 / 0  # it would show it between turns
+        await press(box, 0)
+        box.notice("Updated")
+        occasion, eggs.occasion = eggs.occasion, lambda now: "1337"
+        try:
+            for _ in range(70):
+                await asyncio.sleep_ms(50)
+                assert box.current == "clock" and not box._alerts
+        finally:
+            eggs.occasion = occasion
+        assert box.problem is None
+        box.command({"timer": 5})
+        await asyncio.sleep_ms(3500)
+
+    await running(new_box(), check)
+    box = new_box()
+    assert box.pinned == "clock" and box.status()["mode"] == "clock"
+
+    async def back(box):
+        box.command({"mode": "auto"})
+        await asyncio.sleep_ms(3500)
+
+    await running(box, back)
+    assert new_box().pinned is None
+
+
+def test_clock_comes_between_visits():
+    box = new_box()
+    settings.ROTATION = ("clock", "art", "clock", "news", "dark")
+    assert [box._next() for _ in range(7)] == ["clock", "art", "clock", "news", "clock", "dark", "clock"]
+    settings.ROTATION = ("art", "news")
+    assert [box._next() for _ in range(3)] == ["art", "news", "art"]
+    settings.ROTATION = ("clock",)
+    assert box._next() == box._next() == "clock"
+    clock = box.modes["clock"]
+    settings.CLOCK_SECONDS = 120  # leaves time for a visit before the minute changes
+    now = time.ticks_ms()
+    assert [s for s in range(60) if clock._over(box, now, now, s)] == list(range(8, 22))
+    assert not clock._over(box, time.ticks_add(now, 10), now, 10)
 
 
 def reading(stops):

@@ -170,7 +170,8 @@ WORDS = {
     "fireworks": fireworks, "42": answer, "new year": new_year, "party": party,
 }
 # Only started by occasion().
-_HIDDEN = {"\0countdown": countdown}
+COUNTDOWN = "\0countdown"
+_HIDDEN = {COUNTDOWN: countdown}
 _RANDOM = ("pacman", "cat", "invaders", "matrix", "life", "fireworks")
 
 
@@ -189,7 +190,7 @@ def occasion(t):
     second; the box shows each answer once."""
     month, day, hour, minute, second, weekday = t[1:7]
     if (month, day, hour, minute) == (12, 31, 23, 59) and second >= 50:
-        return "\0countdown"
+        return COUNTDOWN
     if (hour, minute) == (13, 37):
         return "1337"
     if (weekday, hour, minute) == (4, 17, 0):

@@ -203,7 +203,7 @@ class Updater:
             # Reaching GitHub shows that this version can be updated in its turn.
             launcher.accept(state)
             self.trial = False
-            self.box.alert("Updated")
+            self.box.notice("Updated")
 
         if "seen" not in state:
             state["seen"] = version
