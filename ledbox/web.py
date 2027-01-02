@@ -23,6 +23,7 @@ button.on{background:#6f6;color:#000}#out{min-height:1.5em}
 <textarea id="text" rows="3" maxlength="500"></textarea>
 <button id="say">Show now</button><button id="beep">Show with beep</button><button id="keep">Keep in rotation</button>
 <h2>Show</h2><div id="modes"></div>
+<h2>Clock face</h2><div id="faces"></div>
 <h2>Pictures</h2><div id="pictures"></div>
 <h2>Hide words for a camera</h2>
 <input id="ghost" maxlength="60" aria-label="Words to hide"> <button id="hide">Hide them</button>
@@ -55,6 +56,7 @@ function row(id,items,key,now,names={}){
 }
 function draw(s){
   row('modes',s.modes,'mode',s.mode,{auto:'clock + visits',clock:'just the clock'});
+  row('faces',s.faces,'face',s.face,{drums:'number drums',studio:'studio clock',alarm:'80s alarm clock'});
   row('pictures',s.pictures,'art',s.picture);
   row('rates',[100,120,120.5,125,150,240],'ghost_hz',s.ghost_hz);
   $('hz').textContent=s.ghost_hz.toFixed(2);$('tune').value=s.ghost_hz;

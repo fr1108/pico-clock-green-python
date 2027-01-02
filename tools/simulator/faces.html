@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Clock faces</title>
+<meta name="claude:search" content="A mockup of a green LED matrix clock with six faces to choose from: living digits, a split-flap flip clock, rolling number drums, Pong with the time as the score, a studio clock with a ring of seconds, and an 80s alarm clock radio. Also a flip clock or dot-matrix clock face demo.">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@450;700&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{--wall:#8dbbe0;margin:0;background:var(--wall);color:#10202c;color-scheme:light;font:450 17px/1.5 Saira,"Segoe UI",sans-serif;overflow-x:clip;transition:background 1s}
+header,main,#box,#bar{max-width:1040px;margin:auto;padding:0 20px}
+header{padding-block:26px 22px}
+h1{font-size:clamp(32px,5vw,46px);line-height:1.05;margin:0 0 6px}
+p{margin:0;max-width:62ch}
+#case{background:linear-gradient(#26282a,#131415);border-radius:14px;padding:14px;box-shadow:inset 0 2px 0 #55585a,0 22px 0 -8px #0003}
+canvas{display:block;width:100%;background:#060807;border-radius:6px}
+#shelf{height:44px;background:linear-gradient(#22323d,#2d4250);margin-top:-2px}
+#desk{background:#22323d;color:#fff}
+#bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding-block:4px 18px}
+#now{flex:1 1 260px;min-height:3em;line-height:1.3}#now b{display:block;font-size:22px}
+button{font:inherit;color:#10202c;cursor:pointer;border:0;min-height:44px;padding:6px 15px;border-radius:8px;background:#fff}
+button[aria-pressed=true]{background:#10202c;color:#fff}
+button:disabled{opacity:.45;cursor:default}
+#floor{background:#eef3f6;padding:30px 0 52px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px}
+main button{display:flex;flex-direction:column;background:#d5e0e7;text-align:left;padding:14px 18px 16px;line-height:1.4}
+main b{display:block;font-size:22px;line-height:1.25}
+:focus-visible{outline:3px solid #d4480b;outline-offset:2px}
+@media(prefers-reduced-motion:reduce){body{transition:none}}
+</style></head><body>
+<header><h1>Six ways to tell the time</h1>
+<p>This is the clock's own code. Pick a face, then watch the minute change.</p></header>
+<div id="box"><div id="case"><canvas id="led" role="img" aria-label="The clock's LED display"></canvas></div></div>
+<div id="shelf"></div>
+<div id="desk"><div id="bar"><div id="now" role="status"><b>Starting the clock…</b></div>
+<button id="soon">Change the minute</button><button id="hour">Change the hour</button><button id="play">Middle button</button><button id="pause" aria-pressed="false">Pause</button></div></div>
+<div id="floor"><main id="faces"></main></div>
+<script type="module">
+const $=id=>document.getElementById(id),cv=$('led'),g=cv.getContext('2d');
+const FACES={  // name, what it does, what the middle button does, wall
+  living:['Living','The one you have now. Light moves through the digits, and weather falls on them.','A new minute change','#8dbbe0'],
+  flip:['Flip clock','Two hinged cards that fall to the new time.','Flipping through a few','#f0b594'],
+  drums:['Number drums','Like an old petrol pump. The next number creeps up, then rolls into place.','Spinning the drums','#e9cf7a'],
+  pong:['Pong','The time is the score. Every minute, someone misses.','A second ball','#a9d3a5'],
+  studio:['Studio clock','A line of light goes round the edge once a minute.','A light round the edge','#c3cbd6'],
+  alarm:['80s alarm clock','A bedside clock radio, with the unlit segments just showing.','Testing the segments','#c9a9d8']};
+const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],side=['Move','Alarm','Count ↓','°F  °C','AM PM','Count ↑','Hourly','Auto'];
+let rows=Array(24).fill(0),dirty=true,paused=false;
+const back=document.createElement('canvas'),lamp=document.createElement('canvas');
+let P=0,X=0,Y=0;
+const print=(y,x)=>y===0&&x>1&&(x-2)%3===0;  // no LED in these columns of the top row
+function layout(){
+  const w=Math.round(cv.clientWidth*devicePixelRatio);if(!w)return;
+  P=w/27.4;X=P*3.7;Y=P*1.7;
+  cv.width=back.width=w;cv.height=back.height=Math.round(P*9.8);
+  const b=back.getContext('2d');b.fillStyle='#060807';b.fillRect(0,0,w,cv.height);
+  b.font=`700 ${P*.5}px Saira,sans-serif`;b.textBaseline='middle';b.fillStyle='#a9b4ac';b.textAlign='center';
+  days.forEach((d,i)=>b.fillText(d,X+(3.5+3*i)*P,P*.75));
+  b.textAlign='right';side.forEach((t,i)=>b.fillText(t,X-P*.75,Y+i*P));
+  for(let y=0;y<8;y++)for(let x=0;x<24;x++)if(!print(y,x)){
+    const cx=X+x*P,cy=Y+y*P,f=b.createRadialGradient(cx-P*.1,cy-P*.12,0,cx,cy,P*.38);
+    f.addColorStop(0,'#26332a');f.addColorStop(.7,'#141c16');f.addColorStop(1,'#0b100c');
+    b.fillStyle=f;b.beginPath();b.arc(cx,cy,P*.37,0,7);b.fill()}
+  const s=Math.ceil(P*3.4);lamp.width=lamp.height=s;const l=lamp.getContext('2d'),c=s/2;
+  const halo=l.createRadialGradient(c,c,P*.2,c,c,c);
+  halo.addColorStop(0,'rgba(60,255,90,.42)');halo.addColorStop(.35,'rgba(40,230,80,.13)');halo.addColorStop(1,'rgba(20,200,60,0)');
+  l.fillStyle=halo;l.fillRect(0,0,s,s);
+  const core=l.createRadialGradient(c,c,0,c,c,P*.38);
+  core.addColorStop(0,'#f2fff0');core.addColorStop(.45,'#a6ffa0');core.addColorStop(.85,'#4dfa62');core.addColorStop(1,'rgba(50,240,80,0)');
+  l.fillStyle=core;l.beginPath();l.arc(c,c,P*.4,0,7);l.fill();dirty=true}
+function paint(){
+  requestAnimationFrame(paint);
+  if(!dirty||!P)return;dirty=false;
+  g.globalCompositeOperation='source-over';g.globalAlpha=1;g.drawImage(back,0,0);g.globalCompositeOperation='lighter';
+  const s=lamp.width/2;
+  for(let y=0;y<8;y++)for(let x=0;x<24;x++){
+    const v=(rows[y]>>>x&1)+2*(rows[y+8]>>>x&1)+4*(rows[y+16]>>>x&1);
+    // Eyes see half the light as much more than half as bright.
+    if(v&&!print(y,x)){g.globalAlpha=Math.pow(v/7,.6);g.drawImage(lamp,X+x*P-s,Y+y*P-s)}}}
+const ro=new ResizeObserver(layout);ro.observe(cv);document.fonts?.ready.then(layout);paint();
+
+// What sim.py needs in place of the hardware. `skew` is how far this page has moved the clock on.
+let skew=0,face='flip';
+globalThis.drawRows=(...r)=>{if(!paused){rows=r;dirty=true}};
+globalThis.setLevel=()=>{};
+globalThis.utcOffset=()=>skew-60*new Date().getTimezoneOffset();
+globalThis.isPressed=()=>false;globalThis.darkness=()=>20000;globalThis.temperature=()=>21;globalThis.buzzer=()=>{};
+const local=()=>Math.floor(Date.now()/1000)+utcOffset(),second=()=>(local()%60+60)%60;
+let told='';
+const say=(a,b)=>{if(a+b===told)return;told=a+b;const e=document.createElement('b');e.textContent=a;$('now').replaceChildren(e,b)};
+$('faces').innerHTML=Object.entries(FACES).map(([k,v])=>`<button id="face-${k}" disabled><b>${v[0]}</b>${v[1]}</button>`).join('');
+function mark(){
+  for(const k in FACES)$('face-'+k).ariaPressed=k===face;
+  $('pause').ariaPressed=paused;document.body.style.setProperty('--wall',FACES[face][3])}
+mark();
+
+try{
+  const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(u+' '+r.status);return r};
+  const [{loadMicroPython},files,sample]=await Promise.all([import('./micropython.mjs'),get('firmware.json').then(r=>r.json()),get('sample.json').then(r=>r.json())]);
+  const mp=await loadMicroPython({url:new URL('micropython.wasm',document.baseURI).href,heapsize:2e6});
+  mp.FS.mkdir('/ledbox');
+  for(const [n,text] of Object.entries(files))if(n!=='llm.py')mp.FS.writeFile('/'+n,text);
+  skew+=20-second();
+  mp.runPython(`
+import sys
+sys.path.insert(0, "/")
+import sim
+def play():
+    sim.box.modes["clock"].middle(sim.box)
+`);
+  const play=mp.globals.get('play'),command=mp.globals.get('sim').command;
+  const send=c=>{const s=JSON.parse(command(JSON.stringify(c)));if(s.error)throw Error(s.error)};
+  let until=0;
+  const go=()=>{paused=false;until=0;mark()};
+  const wear=k=>{face=k;send({face:k});go()};
+  send({weather:{...sample.weather,code:61,wind:14}});send({mode:'clock'});wear(face);
+  for(const k in FACES)$('face-'+k).onclick=()=>{wear(k);scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})};
+  $('soon').onclick=()=>{go();skew+=54-second()};
+  $('hour').onclick=()=>{go();skew+=3594-(local()%3600+3600)%3600};
+  $('play').onclick=()=>{go();play();until=Date.now()+2500};
+  $('pause').onclick=()=>{paused=!paused;mark()};
+  document.querySelectorAll('button').forEach(b=>b.disabled=false);
+  setInterval(()=>{
+    const s=second();
+    say(FACES[face][0],paused?'Paused':Date.now()<until?FACES[face][2]:s>=54?'Here it comes…':s<4?'A new minute.':'The minute changes in '+(60-s)+' s.')},200);
+}catch(e){say("The mockup couldn't start",e.message);console.error(e)}
+</script></body></html>

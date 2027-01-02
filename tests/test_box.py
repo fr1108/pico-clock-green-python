@@ -14,13 +14,17 @@ from array import array
 
 from fake import FakeHardware
 from ledbox import box as box_module
-from ledbox import alive, changes2, eggs, feeds, font, ghost, modes, net, settings, web
+from ledbox import alive, changes2, eggs, faces, feeds, font, ghost, modes, net, settings, web
 
 box_module.STATE_FILE = "/tmp/ledbox-test-state.json"
-try:
-    os.remove(box_module.STATE_FILE)
-except OSError:
-    pass
+
+
+def forget():
+    """Each test starts with a box that has nothing saved."""
+    try:
+        os.remove(box_module.STATE_FILE)
+    except OSError:
+        pass
 
 RSS = """<rss><channel><title>Not a headline</title><item><title><![CDATA[Tea & "cake"]]></title>
 <description>x</description></item><item><title>Caf\u00e9 &#163;5 &amp; up</title></item>
@@ -447,6 +451,111 @@ def test_living_time_is_easy_to_read():
                             assert [light[y * 22 + x] > 0 for y in range(7)] == [now[x] >> y & 1 > 0 for y in range(7)]
             finally:
                 alive._another = another
+
+
+def test_faces_tell_the_time():
+    """At every moment outside a change, each face has all of the right dots bright and the rest dim."""
+    for name, Look in faces.FACES:
+        for h, m in ((12, 34), (23, 59), (9, 9), (0, 0)):
+            look = Look()
+            total, frames = [0] * 154, 0
+            first = None
+            for ms in range(0, 54000, 130):
+                light = bytearray(154)
+                look.draw(light, ms, h, m, ms)
+                assert len(light) == 154
+                if ms >= 3000:
+                    total = [a + b for a, b in zip(total, light)]
+                    frames += 1
+            want = bytearray(154)
+            if name in ("pong", "studio"):
+                faces._small(want, look.digits(h, m), 1)
+            elif name == "alarm":
+                for d, x in zip(look.digits(h, m), faces.STARTS):
+                    for s, spots in enumerate(faces._SEGMENTS):
+                        for a, b in spots:
+                            want[b * 22 + x + a] = faces._LIT[d] >> s & 1
+            else:
+                want = bytearray(1 if v else 0 for v in dots(look.face(h, m)))
+            middle = lambda i: 9 <= i % 22 <= 12
+            on = min(v // frames for i, (v, w) in enumerate(zip(total, want)) if w and not middle(i))
+            edge = lambda i: name == "pong" and i % 22 in (0, 21)  # the bats
+            off = max(v // frames for i, (v, w) in enumerate(zip(total, want)) if not w and not middle(i) and not edge(i))
+            assert on >= 100 and on > 1.9 * off, (name, h, m, on, off)
+    assert faces.Flip(False).digits(0, 5) == (1, 2, 0, 5) and faces.Flip(False).hour(13) == 1
+
+
+def test_faces_change_on_time():
+    """Whatever the hour, and however long they were away, they end up right, and play as well."""
+    for name, Look in faces.FACES:
+        for h, m, away in ((12, 34, 0), (12, 59, 0), (23, 59, 0), (23, 50, 30), (8, 20, 500)):
+            look, plain = Look(), Look()
+            t = faces.TICKS - 62000  # the count starts again in the middle
+            for ms in range(50000, 60000, 40):
+                look.draw(bytearray(154), t + ms & faces.TICKS, h, m, ms)
+            h, m = faces._after(h, m, 1 + away)
+            t += 60000
+            for ms in range(0, 9000, 40):
+                light = bytearray(154)
+                look.draw(light, t + ms & faces.TICKS, h, m, ms)
+                if ms == 4000:
+                    look.play(t + ms & faces.TICKS)
+                    assert look.busy(t + ms + 40 & faces.TICKS)
+            assert name == "pong" or not look.busy(t + ms & faces.TICKS)
+            want = bytearray(154)
+            for ms in range(0, 9000, 40):  # one that was there all along
+                want = bytearray(154)
+                plain.draw(want, ms, h, m, ms)
+            if name not in ("pong", "alarm"):
+                assert light == want, (name, h, m)
+
+
+def test_pong_is_fair():
+    """Bats meet every ball but the last of the minute, which gets past the side that loses the point."""
+    for m in (20, 59):
+        look = faces.Pong()
+        for ms in range(0, 60000, 20):
+            look.draw(bytearray(154), ms, 9, m, ms)
+            leg, gone = divmod(ms, look.LEG_MS)
+            if gone == look.LEG_MS - 20 and leg:
+                side = 1 if (leg == 39) == (m == 59) and leg == 39 else 0 if leg == 39 else leg + 1 + (m == 59) & 1
+                miss = abs(look._bats[side][1] - look._bounce(look._path[1]))
+                assert miss > 30 if leg == 39 else miss <= 12, (m, leg, miss)
+
+
+async def test_choosing_a_face():
+    async def check(box):
+        assert box.face == "living" and box.current == "clock"
+        for name in faces.NAMES[1:] + ["living"]:
+            await press(box, 1, 700)
+            assert box.status()["face"] == name and box.pinned is None, name
+            await press(box, 1)
+            await asyncio.sleep_ms(100)
+            assert box.current == "clock" and any(box.hw.rows[1:8]), name
+        box.command({"mode": "art"})
+        await asyncio.sleep_ms(100)
+        box.command({"face": "flip"})
+        await asyncio.sleep_ms(100)
+        assert box.current == box.pinned == "clock"
+        box.command({"mode": "auto"})
+        box.message = "Hello there. " * 20
+        for _ in range(100):  # a second of time and 3 of the temperature
+            await asyncio.sleep_ms(50)
+            if box.current != "clock":
+                break
+        assert box.current != "clock"  # its turn still ends
+        box.command({"face": "pong"})
+        await asyncio.sleep_ms(100)
+        assert box.current == "clock" and box.pinned is None
+        try:
+            box.command({"face": "sundial"})
+            assert False
+        except ValueError:
+            pass
+        assert box.problem is None, box.problem
+
+    await running(new_box(), check)
+    assert new_box().face == "pong"
 
 
 def test_weather_outside():
@@ -1008,6 +1117,7 @@ async def test_web():
 failed = 0
 for name, test in sorted(globals().items()):
     if name.startswith("test_"):
+        forget()
         try:
             result = test()
             if hasattr(result, "send"):
