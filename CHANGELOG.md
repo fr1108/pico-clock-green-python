@@ -1,6 +1,6 @@
 # Change Log
 
-* **2027/01/02**: Add five more clock faces: flip, number drums, Pong, studio and alarm clock
+* **2027/01/02**: Add the mega clock, with a different face every minute: melting, exploding, Tetris, Snake, Pong and more
 * **2027/01/02**: Bring the time alive with light, weather and build-ups, put it first, and add a clock-only mode
 * **2026/12/31**: Change the time in a different way every minute
 * **2026/12/31**: Add the ghost layer, which hides pictures and words that only a camera can see

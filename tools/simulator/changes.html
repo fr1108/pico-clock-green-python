@@ -57,7 +57,6 @@ life:['Game of Life','The old time comes alive, then the new one’s life plays 
 pong:['Pong','One shot rubs out the old time, the next draws the new.'],
 ship:['Space battle','A ship shoots the time down and the next marches in.'],
 reels:['Fruit machine','The reels always land on the time.'],
-flip:['Flip cards','The digits turn over one by one.'],
 tunnel:['Fly-through','The time rushes past you, and the next comes up from far away.'],
 water:['Flood','The time is different when the water goes down.'],
 burn:['Fire','It burns away, and the new time glows in the ashes.'],
@@ -163,7 +162,7 @@ def ready():
   if(ready().split(' ').sort().join()!==[...names].sort().join())console.warn('This page and the clock know different changes');
   const bits=s=>Uint8Array.from(s,Number);
   let clock=new Date(),playing=null,length=0,began=0,next=0,due=performance.now()+1500,going=!matchMedia('(prefers-reduced-motion:reduce)').matches,real=false,last=0;
-  const MIDDLE={snake:.45,torch:.42,storm:.18,burst:.32,hole:.4,flip:.33,drop:.42,water:.27,burn:.4,bars:.45,matrix:.28,pen:.55,comet:.35,rocket:.22,glitch:.45,tunnel:.6,pulse:.38,blocks:.6};
+  const MIDDLE={snake:.45,torch:.42,storm:.18,burst:.32,hole:.4,drop:.42,water:.27,burn:.4,bars:.45,matrix:.28,pen:.55,comet:.35,rocket:.22,glitch:.45,tunnel:.6,pulse:.38,blocks:.6};
   for(const n of names){  // a still from the middle of each
     let f;const end=MIDDLE[n]||.45,ms=begin(n,12,34,12,35);
     for(let t=0;t<=ms*end;t+=80)f=at(Math.round(t));

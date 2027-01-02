@@ -43,23 +43,31 @@ else from `ROTATION` has a short turn in between. Visits start soon after the mi
 are over before it changes again. `CLOCK_SECONDS` in `config.py` makes the clock's turns longer or shorter.
 
 Every time the minute changes, the old time turns into the new one in a different way: eaten by a
-snake, sucked into a black hole, towed off by a steam train. There are 30, in a shuffled order, and
-each waits for at least 26 others before it comes round again. If the minute changed while something
+snake, sucked into a black hole, towed off by a steam train. There are 29, in a shuffled order, and
+each waits for at least 25 others before it comes round again. If the minute changed while something
 else was showing, it plays when the clock is next on. The middle button plays one now.
 
 To make your own, see `ledbox/changes.py`, or `ledbox/alive.py` for the rest of the minute.
 
-### Faces
+### Mega, and the other faces
 
-That is the `living` clock. Hold the middle button while the time is showing to go on to the next
-face, or choose one on the control page. It keeps the one you chose after a restart.
+Everything above is the `living` clock. `mega`, which it starts on, goes round that and ten more: a
+different one each minute, in a shuffled order, each turning into the next in one of those 29 ways.
+Hold the middle button while the time is showing to go between `mega` and `living`. To stay on one
+face, choose it on the control page. The box remembers your choice after a restart.
 
 | Face | What it does | Middle button |
 | --- | --- | --- |
+| `mega` | All of these, one a minute | Goes on to another |
 | `living` | All of the above. The only one with weather | Plays a change |
-| `flip` | Split-flap cards, hinged across the middle, that fall to the new time | Flips through a few |
-| `drums` | Numbers on drums that creep, then roll into place | Spins them |
+| `melt` | The digits melt into a puddle, then grow back out of it | Melts them |
+| `blast` | They blow up, the bits rain down, and then fly back together | Blows them up |
+| `tetris` | One digit at a time clears, and is stacked up again from falling pieces | Does them all |
+| `snake` | The old phone game, played round the outside of the time | Makes it longer |
+| `bricks` | A ball knocks bricks out of the digits, and they grow back | Adds a ball, up to 4 |
+| `dance` | The digits nod along to a beat | Doubles the beat |
 | `pong` | A game with the time as the score. Every minute, someone misses | Adds a second ball |
+| `drums` | Numbers on drums that creep, then roll into place | Spins them |
 | `studio` | A line of light goes round the edge once a minute, a step each second | Sends a light round |
 | `alarm` | An 80s clock radio, with the unlit segments just showing | Tests the segments |
 
@@ -174,7 +182,7 @@ which neuron.
 | Button | Press | Hold |
 | --- | --- | --- |
 | Top | Next mode | Back to rotating |
-| Middle | Play with the clock; next picture; put out the light; next hidden thing; watch the story being thought up; skip a headline; start or pause the timer | Next clock face; new story; reset the timer |
+| Middle | Play with the clock; next picture; put out the light; next hidden thing; watch the story being thought up; skip a headline; start or pause the timer | Mega or living clock; new story; reset the timer |
 | Bottom | Brightness; timer length before it starts | A surprise |
 
 ## Send it things
@@ -190,7 +198,7 @@ curl http://ledbox.local/api -H 'Content-Type: application/json' -d '{"say": "Di
 | `"say": "text"` | Interrupts and scrolls it. Add `"times": 3` or `"beep": true` |
 | `"message": "text"` | Keeps it in the rotation |
 | `"mode": "news"` | Stays on `clock`, `art`, `dark`, `ghost`, `news`, `weather`, `message`, `story` or `timer`; `auto` rotates |
-| `"face": "flip"` | Changes the clock to `living`, `flip`, `drums`, `pong`, `studio` or `alarm` |
+| `"face": "snake"` | Changes the clock to `mega`, or stays on one of its faces |
 | `"timer": 10` | Starts a timer, in minutes |
 | `"art": "sea"` | Stays on a picture; `""` plays them all |
 | `"ghost": "boo"` | Hides words for a camera to find; `""` goes back to its own |
@@ -270,7 +278,7 @@ class Hello(Mode):
 | `ledbox/display.py`, `font.py` | Drawing, with 8 brightness levels a dot, and text |
 | `ledbox/modes.py` | What it can show |
 | `ledbox/alive.py` | Light, weather and build-ups in the digits between changes |
-| `ledbox/faces.py` | The clock's other faces |
+| `ledbox/faces.py`, `faces2.py` | The clock's other faces |
 | `ledbox/changes.py`, `changes2.py` | How the clock changes each minute |
 | `ledbox/scenes.py` | The moving pictures |
 | `ledbox/dark.py` | Put Out the Light: reading a hand from the light sensor, and moving the lights |

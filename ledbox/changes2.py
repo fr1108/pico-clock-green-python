@@ -314,19 +314,25 @@ def train(old, new):
     return draw
 
 
+def _pieces(left):
+    """Cut some dots into pieces of up to 4 that touch, lowest first."""
+    pieces = []
+    while left:
+        piece = [max(left, key=lambda d: d[1])]
+        for x, y in piece:
+            for dot in left:
+                if len(piece) < 4 and dot not in piece and abs(dot[0] - x) < 2 and abs(dot[1] - y) < 2:
+                    piece.append(dot)
+        left = [d for d in left if d not in piece]
+        pieces.append(piece)
+    return pieces
+
+
 def blocks(old, new):
     """The old rows clear, and the new time is stacked up from falling pieces."""
     pieces = []
     for start, end in DIGITS + ((10, 12),):
-        left = [(start + x, y) for x, y in _on(new[start:end])]
-        while left:
-            piece = [max(left, key=lambda d: d[1])]
-            for x, y in piece:
-                for dot in left:
-                    if len(piece) < 4 and dot not in piece and abs(dot[0] - x) < 2 and abs(dot[1] - y) < 2:
-                        piece.append(dot)
-            left = [d for d in left if d not in piece]
-            pieces.append(piece)
+        pieces += _pieces([(start + x, y) for x, y in _on(new[start:end])])
     pieces.sort(key=lambda p: random.random() - p[0][1])
 
     def draw(t, light):

@@ -3,7 +3,7 @@ import asyncio
 import json
 import time
 
-from . import eggs, faces, ghost, scenes
+from . import eggs, faces2, ghost, scenes
 from .display import WIDTH, Display
 from .font import render
 from .modes import MODES
@@ -57,7 +57,7 @@ class Box:
         mode = state.get("mode")
         self.pinned = mode if mode in self.modes else None
         face = state.get("face")
-        self.face = face if face in faces.NAMES else faces.NAMES[0]  # how the clock looks
+        self.face = face if face in faces2.NAMES else faces2.USUAL  # how the clock looks
 
     def _save(self):
         with open(STATE_FILE, "w") as f:
@@ -234,7 +234,7 @@ class Box:
             raise ValueError("brain is true or false")
         if "art" in c and c["art"] not in scenes.NAMES + [""]:
             raise ValueError("no such picture")
-        if "face" in c and c["face"] not in faces.NAMES:
+        if "face" in c and c["face"] not in faces2.NAMES:
             raise ValueError("no such clock")
         if "ghost" in c and not isinstance(c["ghost"], str):
             raise ValueError("ghost is the words to hide")
@@ -294,7 +294,7 @@ class Box:
             "mode": self.pinned or AUTO,
             "showing": self.current,
             "face": self.face,
-            "faces": faces.NAMES,
+            "faces": faces2.NAMES,
             "message": self.message,
             "ghost": self.secret,
             "ghost_hz": self.ghost_hz,

@@ -314,28 +314,6 @@ def reels(old, new):
     return draw
 
 
-def flip(old, new):
-    """The digits turn over one by one, like cards."""
-    sideways = random.getrandbits(1)
-    turns = list(enumerate(DIGITS if random.getrandbits(1) else reversed(DIGITS)))
-
-    def draw(t, light):
-        _show(light, new[10:12], 255, 10)
-        for i, (start, end) in turns:
-            a = _ease(_go(t, 100 + i * 380, 850)) >> 1
-            c = abs(SIN[a + 64] - 128)
-            mid = start * 16 + 24
-            for x, y in _on((new if a > 64 else old)[start:end]):
-                x, y = (start + x) * 16, y * 16
-                if sideways:
-                    x = mid + ((x - mid) * c >> 7)
-                else:
-                    y = 48 + ((y - 48) * c >> 7)
-                _dot(light, x, y, min(255, 127 + c))
-
-    return draw
-
-
 def tunnel(old, new):
     """The old time flies past you, and the next comes up from far away."""
     stars = [(random.randint(-200, 200), random.randint(-60, 60), random.randrange(256)) for _ in range(14)]
@@ -413,6 +391,6 @@ def burn(old, new):
 CHANGES = [
     ("snake", snake, 4400), ("pacman", pacman, 3700), ("hole", hole, 3600), ("burst", burst, 3300),
     ("matrix", matrix, 3200), ("life", life, 4300), ("pong", pong, 3700), ("ship", ship, 3200),
-    ("reels", reels, 3400), ("flip", flip, 2300), ("tunnel", tunnel, 2700), ("water", water, 3600),
+    ("reels", reels, 3400), ("tunnel", tunnel, 2700), ("water", water, 3600),
     ("burn", burn, 3200),
 ]

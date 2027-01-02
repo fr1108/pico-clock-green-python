@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>Clock faces</title>
-<meta name="claude:search" content="A mockup of a green LED matrix clock with six faces to choose from: living digits, a split-flap flip clock, rolling number drums, Pong with the time as the score, a studio clock with a ring of seconds, and an 80s alarm clock radio. Also a flip clock or dot-matrix clock face demo.">
+<title>Mega clock</title>
+<meta name="claude:search" content="A mockup of a green LED matrix clock that turns into a different clock every minute: digits that melt, explode or rebuild like Tetris, Snake, Pong, a brick breaker, dancing digits, number drums, a studio clock and an 80s alarm clock. The person skips through them or picks one. Also an animated dot-matrix clock demo.">
 <meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira:wght@450;700&display=swap">
 <style>
@@ -24,11 +24,12 @@ button:disabled{opacity:.45;cursor:default}
 main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px}
 main button{display:flex;flex-direction:column;background:#d5e0e7;text-align:left;padding:14px 18px 16px;line-height:1.4}
 main b{display:block;font-size:22px;line-height:1.25}
+main .now{box-shadow:inset 0 0 0 3px #10202c}
 :focus-visible{outline:3px solid #d4480b;outline-offset:2px}
 @media(prefers-reduced-motion:reduce){body{transition:none}}
 </style></head><body>
-<header><h1>Six ways to tell the time</h1>
-<p>This is the clock's own code. Pick a face, then watch the minute change.</p></header>
+<header><h1>The mega clock</h1>
+<p>A different clock every minute. Skip through them, or pick one below to see it by itself.</p></header>
 <div id="box"><div id="case"><canvas id="led" role="img" aria-label="The clock's LED display"></canvas></div></div>
 <div id="shelf"></div>
 <div id="desk"><div id="bar"><div id="now" role="status"><b>Starting the clock…</b></div>
@@ -37,12 +38,18 @@ main b{display:block;font-size:22px;line-height:1.25}
 <script type="module">
 const $=id=>document.getElementById(id),cv=$('led'),g=cv.getContext('2d');
 const FACES={  // name, what it does, what the middle button does, wall
+  mega:['Mega','All of these, a different one each minute.','On to another','#8dbbe0'],
   living:['Living','The one you have now. Light moves through the digits, and weather falls on them.','A new minute change','#8dbbe0'],
-  flip:['Flip clock','Two hinged cards that fall to the new time.','Flipping through a few','#f0b594'],
+  melt:['Melt','The digits melt into a puddle, then grow back out of it.','Melting','#f0b594'],
+  blast:['Explosion','They blow up, the bits rain down, then fly back together.','Blowing up','#ef9f8f'],
+  tetris:['Tetris','A digit clears, and is stacked up again from falling pieces.','Rebuilding all four','#c9a9d8'],
+  snake:['Snake','The old phone game, played round the outside of the time.','A longer snake','#a9d3a5'],
+  bricks:['Bricks','A ball knocks bricks out of the digits, and they grow back.','Another ball','#e6b8a0'],
+  dance:['Dance','The digits nod along to a beat.','Double the beat','#f2b3c4'],
+  pong:['Pong','The time is the score. Every minute, someone misses.','A second ball','#a5d0c0'],
   drums:['Number drums','Like an old petrol pump. The next number creeps up, then rolls into place.','Spinning the drums','#e9cf7a'],
-  pong:['Pong','The time is the score. Every minute, someone misses.','A second ball','#a9d3a5'],
   studio:['Studio clock','A line of light goes round the edge once a minute.','A light round the edge','#c3cbd6'],
-  alarm:['80s alarm clock','A bedside clock radio, with the unlit segments just showing.','Testing the segments','#c9a9d8']};
+  alarm:['80s alarm clock','A bedside clock radio, with the unlit segments just showing.','Testing the segments','#d3b9a2']};
 const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],side=['Move','Alarm','Count ↓','°F  °C','AM PM','Count ↑','Hourly','Auto'];
 let rows=Array(24).fill(0),dirty=true,paused=false;
 const back=document.createElement('canvas'),lamp=document.createElement('canvas');
@@ -79,7 +86,7 @@ function paint(){
 const ro=new ResizeObserver(layout);ro.observe(cv);document.fonts?.ready.then(layout);paint();
 
 // What sim.py needs in place of the hardware. `skew` is how far this page has moved the clock on.
-let skew=0,face='flip';
+let skew=0,face='mega',act='mega';
 globalThis.drawRows=(...r)=>{if(!paused){rows=r;dirty=true}};
 globalThis.setLevel=()=>{};
 globalThis.utcOffset=()=>skew-60*new Date().getTimezoneOffset();
@@ -89,7 +96,7 @@ let told='';
 const say=(a,b)=>{if(a+b===told)return;told=a+b;const e=document.createElement('b');e.textContent=a;$('now').replaceChildren(e,b)};
 $('faces').innerHTML=Object.entries(FACES).map(([k,v])=>`<button id="face-${k}" disabled><b>${v[0]}</b>${v[1]}</button>`).join('');
 function mark(){
-  for(const k in FACES)$('face-'+k).ariaPressed=k===face;
+  for(const k in FACES)$('face-'+k).ariaPressed=k===face,$('face-'+k).classList.toggle('now',face==='mega'&&k===act);
   $('pause').ariaPressed=paused;document.body.style.setProperty('--wall',FACES[face][3])}
 mark();
 
@@ -104,14 +111,22 @@ try{
 import sys
 sys.path.insert(0, "/")
 import sim
+from ledbox import faces2
+NAMES = {Look: name for name, Look in faces2.FACES}
+NAMES[faces2.Living] = "living"
 def play():
     sim.box.modes["clock"].middle(sim.box)
+def looking():
+    """What mega is showing now, and whether it's still turning into it."""
+    look = sim.box.modes["clock"]._look
+    act = getattr(look, "_act", None)
+    return (NAMES[type(act)] if act else sim.box.face) + (" 1" if getattr(look, "_change", None) else " 0")
 `);
-  const play=mp.globals.get('play'),command=mp.globals.get('sim').command;
+  const play=mp.globals.get('play'),looking=mp.globals.get('looking'),command=mp.globals.get('sim').command;
   const send=c=>{const s=JSON.parse(command(JSON.stringify(c)));if(s.error)throw Error(s.error)};
   let until=0;
   const go=()=>{paused=false;until=0;mark()};
-  const wear=k=>{face=k;send({face:k});go()};
+  const wear=k=>{face=act=k;send({face:k});go()};
   send({weather:{...sample.weather,code:61,wind:14}});send({mode:'clock'});wear(face);
   for(const k in FACES)$('face-'+k).onclick=()=>{wear(k);scrollTo({top:0,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})};
   $('soon').onclick=()=>{go();skew+=54-second()};
@@ -120,7 +135,9 @@ def play():
   $('pause').onclick=()=>{paused=!paused;mark()};
   document.querySelectorAll('button').forEach(b=>b.disabled=false);
   setInterval(()=>{
-    const s=second();
-    say(FACES[face][0],paused?'Paused':Date.now()<until?FACES[face][2]:s>=54?'Here it comes…':s<4?'A new minute.':'The minute changes in '+(60-s)+' s.')},200);
+    const s=second(),[k,turning]=looking().split(' '),mega=face==='mega';
+    if(k!==act&&!paused){act=k;mark()}
+    $('play').textContent=mega?'Next one':'Middle button';
+    say(FACES[act][0],paused?'Paused':turning==='1'?'Turning into it…':Date.now()<until&&!mega?FACES[face][2]:s>=54?'Here it comes…':s<4?'A new minute.':'The minute changes in '+(60-s)+' s.')},200);
 }catch(e){say("The mockup couldn't start",e.message);console.error(e)}
 </script></body></html>

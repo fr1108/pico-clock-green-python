@@ -1,7 +1,7 @@
 """Other looks for the clock. Each is a whole clock, with its own way of changing the minute.
 
-The usual look, "living", is in alive.py and changes.py. To add another, write a class like these
-and add it to FACES. `draw` is given a black frame, as in scenes.py, and has to leave the time on it:
+"living" is in alive.py and changes.py, and there are more of these in faces2.py, along with "mega",
+which goes round them all. To add another, write a class like these and add it to FACES there. `draw` is given a black frame, as in scenes.py, and has to leave the time on it:
 
 - `t` is a count of milliseconds, for things that carry on from minute to minute
 - `h` and `m` are the time, with `h` from 0 to 23
@@ -11,7 +11,7 @@ The new time has to be there as the minute starts, or very soon after. `play` is
 """
 import random
 
-from .changes import _column, _go
+from .changes import _go, _show
 from .display import HEIGHT, WIDTH
 from .font import render_time
 from .scenes import SIN, _dot, _ease
@@ -26,6 +26,8 @@ _SMALL = (b"\x1f\x11\x1f", b"\x12\x1f\x10", b"\x1d\x15\x17", b"\x11\x15\x1f", b"
 
 class Look:
     LASTS = 0  # how long a change or a play can take
+    ROLLS = False  # whether the new time is there by the end of the old minute
+    weather = None  # the latest report, for any that want it
 
     def __init__(self, h24=True):
         self.h24 = h24
@@ -60,7 +62,7 @@ class Look:
         return h if self.h24 else h % 12 or 12
 
     def face(self, h, m):
-        """A time, as 22 columns of dots."""
+        """A time as it looks here, as 22 columns of dots."""
         return render_time(self.hour(h), m)
 
     def digits(self, h, m):
@@ -74,101 +76,22 @@ def _after(h, m, n=1):
     return n // 60 % 24, n % 60
 
 
-def _small(light, digits, v):
-    """A time in small digits, with a column to spare at each side."""
-    for d, x in zip(digits, (2, 6, 13, 17)):
-        for c in _SMALL[d]:
-            _column(light, x, c, v, 1)
-            x += 1
+class Small(Look):
+    """One with small digits, which leave a dot to spare all round."""
 
-
-class Flip(Look):
-    """A split-flap clock: one card for the hour and one for the minute, each hinged across the middle.
-
-    If it has missed some minutes it flips through them, and so does the middle button.
-    """
-
-    LASTS = 2600
-    FALL_MS = 420
-    RIFFLE_MS = 130
-    CARD = 36
-    SPANS = ((0, 9), (13, 22))
-
-    def __init__(self, h24=True):
-        super().__init__(h24)
-        self._queue = [[], []]  # for each card, the times it still has to go through, oldest first
-        self._began = [0, 0]
-
-    def _through(self, t, h, m, minutes, hours):
-        """Have the cards flip through a few on the way to a time."""
-        self._queue[1] = [self.face(*_after(h, m, -n)) for n in range(minutes, -1, -1)]
-        self._queue[0] = [self.face((h - n) % 24, m) for n in range(hours, -1, -1)]
-        self._began = [t, t]
-
-    def play(self, t):
-        if self._now:
-            self._played = t
-            self._through(t, *self._now, 12, 6)
-
-    def draw(self, light, t, h, m, ms):
-        if not self._now:
-            self._keep(t, h, m)
-            self.play(t)  # make an entrance
-        elif self._keep(t, h, m):
-            gone = (h * 60 + m - self._was[0] * 60 - self._was[1]) % 1440
-            self._through(t, h, m, min(12, gone), min(6, (h - self._was[0]) % 24))
-        now = self.face(h, m)
-        for n, (start, end) in enumerate(self.SPANS):
-            queue = self._queue[n]
-            while len(queue) > 1:
-                long = self.FALL_MS if len(queue) == 2 else self.RIFFLE_MS
-                if t - self._began[n] & TICKS < long:
-                    break
-                queue.pop(0)
-                self._began[n] = self._began[n] + long & TICKS
-            if len(queue) > 1:
-                age = t - self._began[n] & TICKS
-                self._card(light, start, end, queue[0], queue[1], age * 256 // long)
-            else:
-                # Just before it goes, the top half starts to slip
-                slip = _go(ms, 58600, 1400) if n or m == 59 else 0
-                self._card(light, start, end, now, now, slip * 20 >> 8, True)
-        for y in (1, 2, 4, 5):
-            light[y * WIDTH + 10] = light[y * WIDTH + 11] = 150
-
-    def _card(self, light, start, end, old, new, s, slip=False):
-        """A card `s` of the way, out of 256, through falling from `old` to `new`."""
-        angle = s if slip else s * s >> 8  # it falls faster and faster
-        # How much of the flap can be seen, in sixteenths of a dot. It's above the hinge, then below
-        tall = (SIN[64 + (angle >> 1) & 255] - 128) * 48 // 127
-        card = self.CARD
-        for y in range(HEIGHT):
-            for x in range(start, end):
-                if y == 3:  # the hinge, where there's a gap between the halves
-                    c = old[x] if s < 180 else new[x]
-                    light[3 * WIDTH + x] = 165 if c & 8 else 0
-                    continue
-                upper = y < 3
-                behind = new[x] if upper else old[x]
-                flap = old[x] if upper else new[x]
-                size = tall if upper else -tall
-                total = 0
-                for part in (2, 6, 10, 14):
-                    far = 48 - y * 16 - part if upper else y * 16 - 64 + part  # from the hinge
-                    if far < size:
-                        far = far * 48 // size
-                        c, back = flap, card + (90 - abs(tall) if abs(tall) < 46 else 0)
-                    else:
-                        far, c, back = far, behind, card
-                    row = (47 - far >> 4) if upper else 4 + (far >> 4)
-                    total += 255 if c >> row & 1 else back
-                light[y * WIDTH + x] = total >> 2
+    def face(self, h, m):
+        out = bytearray(WIDTH)
+        for d, x in zip(self.digits(h, m), (2, 6, 13, 17)):
+            for i, c in enumerate(_SMALL[d]):
+                out[x + i] = c << 1
+        return out
 
 
 class Drums(Look):
     """Number drums, as on an old petrol pump. The next one starts to creep, then rolls into place."""
 
     LASTS = 2600
+    ROLLS = True
     ROLL_MS = 900
     SHADE = 105, 190, 240, 255, 240, 190, 105  # the drums curve away at the top and bottom
 
@@ -211,7 +134,7 @@ class Drums(Look):
                 light[y * WIDTH + x + i] = min(255, v * 16)
 
 
-class Pong(Look):
+class Pong(Small):
     """A game that never ends, with the time as the score. Whoever is about to lose a point misses.
 
     The minutes play on the right and the hours on the left. Middle adds a second ball for a while.
@@ -257,7 +180,7 @@ class Pong(Look):
         for y in (0, 2, 4, 6):  # the net
             light[y * WIDTH + 10] = light[y * WIDTH + 11] = 38
         new = ms < 1500 and self._changed is not None and t - self._changed & TICKS < 3000
-        _small(light, self.digits(h, m), 255 if new and ms % 500 < 250 else 90 if new else 185)
+        _show(light, self.face(h, m), 255 if new and ms % 500 < 250 else 90 if new else 185)
         if ms >= self.SERVE_MS:
             x = 16 + (304 + (40 if last else 0)) * s // 256
             y = self._bounce(self._path[0] + ((self._path[1] - self._path[0]) * s >> 8))
@@ -286,7 +209,7 @@ def _edge():
     return [y * WIDTH + x for x, y in dots[11:] + dots[:11]]
 
 
-class Studio(Look):
+class Studio(Small):
     """The clock on a studio wall. A line of light goes round the edge once a minute."""
 
     LASTS = 1800
@@ -318,7 +241,7 @@ class Studio(Look):
             at = _ease(_go(age, 0, 1700)) * n * 3 >> 8
             for i in range(16):
                 _spot_at(light, ring[(at - i) % n], 255 - i * 15)
-        _small(light, self.digits(h, m), 255)
+        _show(light, self.face(h, m))
         colon = 255 - (ms % 1000) * 170 // 1000
         for y in (2, 4):
             light[y * WIDTH + 10] = light[y * WIDTH + 11] = colon
@@ -346,6 +269,15 @@ class Alarm(Look):
         self._glow = [0] * 28
         self._last = 0
 
+    def face(self, h, m):
+        out = bytearray(WIDTH)
+        for d, x in zip(self.digits(h, m), STARTS):
+            for s, dots in enumerate(_SEGMENTS):
+                if _LIT[d] >> s & 1:
+                    for a, b in dots:
+                        out[x + a] |= 1 << b
+        return out
+
     def draw(self, light, t, h, m, ms):
         self._keep(t, h, m)
         gone = min(200, t - self._last & TICKS)
@@ -369,7 +301,3 @@ class Alarm(Look):
                     light[b * WIDTH + x + a] = v
         for y in (2, 4):
             light[y * WIDTH + 10] = light[y * WIDTH + 11] = 255 if ms % 1000 < 500 else self.OFF
-
-
-FACES = [("flip", Flip), ("drums", Drums), ("pong", Pong), ("studio", Studio), ("alarm", Alarm)]
-NAMES = ["living"] + [name for name, _ in FACES]
