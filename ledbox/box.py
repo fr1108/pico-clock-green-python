@@ -28,6 +28,8 @@ class Box:
         self.power = 1.0  # the brightness in use, 0 to 1
         self.current = None
         self._rotation = 0
+        self._home = False  # whether the clock has just had its turn
+        self._empty = 0  # how many in a row had nothing to show
         self._alerts = []
         self._alerting = False
         self._title = None  # the name of a mode just chosen with the button
@@ -37,6 +39,7 @@ class Box:
         self.update_text = "Updates come over Wi-Fi"
         self.update_asked = False
         self._load()
+        self._saved = self.pinned
 
     # Saved state
 
@@ -51,13 +54,21 @@ class Box:
         self.secret = state.get("secret", "")  # words to hide in the ghost mode
         self.ghost_hz = state.get("ghost_hz", ghost.USUAL)  # the flicker that hides them
         self.utc_offset = state.get("utc_offset")
+        mode = state.get("mode")
+        self.pinned = mode if mode in self.modes else None
 
     def _save(self):
         with open(STATE_FILE, "w") as f:
             json.dump({
                 "message": self.message, "secret": self.secret, "ghost_hz": self.ghost_hz,
-                "utc_offset": self.utc_offset,
+                "utc_offset": self.utc_offset, "mode": self._saved,
             }, f)
+
+    def _remember(self):
+        """Save the mode that's been picked, for after a restart. Not the timer, which won't be running."""
+        if self.pinned != self._saved and self.pinned != "timer":
+            self._saved = self.pinned
+            self._save()
 
     def set_utc_offset(self, seconds):
         if seconds != self.utc_offset:
@@ -82,6 +93,11 @@ class Box:
             self._alerts.append((text, times, beep))
         if not self._alerting:
             self.restart()
+
+    def notice(self, text):
+        """An alert about the box itself, which can be missed if only the clock is wanted."""
+        if self.pinned != "clock":
+            self.alert(text)
 
     async def pause(self, text):
         """Show `text` without moving, and leave the processor free, until resume()."""
@@ -124,6 +140,18 @@ class Box:
             columns = render(text, narrow=True)
         await self.display.title(columns)
 
+    def _next(self):
+        """The clock, then something else, then the clock again, if the clock is in the rotation."""
+        rotation = self.settings.ROTATION
+        others = [n for n in rotation if n != "clock"]
+        if not others or not self._home and "clock" in rotation:
+            self._home = True
+            return "clock"
+        self._home = False
+        name = others[self._rotation % len(others)]
+        self._rotation = (self._rotation + 1) % len(others)
+        return name
+
     async def _turn(self):
         if self._title:
             title, self._title = self._title, None
@@ -142,13 +170,14 @@ class Box:
             return
         name = self.pinned
         if name is None:
-            rotation = self.settings.ROTATION
-            name = rotation[self._rotation % len(rotation)]
-            self._rotation = (self._rotation + 1) % len(rotation)
+            name = self._next()
         self.current = name
         mode = self.modes[name]
         shown = await mode.show(self)
-        if shown is False and self.pinned and mode.empty:
+        self._empty = self._empty + 1 if shown is False else 0
+        if shown is False and not self.pinned and self._empty < len(self.settings.ROTATION):
+            self._home = True  # go straight on to another
+        elif shown is False and mode.empty and self.pinned:
             await self.display.scroll(render(mode.empty))
 
     async def _show_forever(self):
@@ -294,6 +323,7 @@ class Box:
     async def _housekeeping(self):
         smooth = self.hw.darkness()
         last = None
+        picked, since = self.pinned, 0
         while True:
             now = time.localtime()
             art = self.current in ("art", "dark")  # keep the status lights out of the picture
@@ -301,6 +331,8 @@ class Box:
             secret = self.current == "dark" and not dark.dark  # it won't tell you the day either
             self.display.weekday(None if secret else now[6], dim=art)
             special = eggs.occasion(now)
+            if self.pinned == "clock" and special != eggs.COUNTDOWN:
+                special = None
             if special and special != last and not self.timer.running:
                 self.alert(special)
             last = special
@@ -313,6 +345,10 @@ class Box:
                 level = self.brightness
             self.power = BRIGHTNESS[level]
             self.hw.brightness(self.power)
+            since = since + 1 if picked == self.pinned else 0  # wait for the last press of several
+            picked = self.pinned
+            if since == 12:
+                self._remember()
             if self.timer.finished():
                 self.alert("Time's up!", 2, True)
             await asyncio.sleep_ms(250)

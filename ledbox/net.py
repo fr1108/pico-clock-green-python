@@ -181,14 +181,14 @@ async def run(box):
     while True:
         if not wlan.isconnected():
             if not await _join(box, wlan):
-                box.alert("Can't join Wi-Fi: " + box.settings.WIFI_NAME)
+                box.notice("Can't join Wi-Fi: " + box.settings.WIFI_NAME)
                 await asyncio.sleep(60)
                 continue
             print("Connected:", wlan.ifconfig()[0])
         if not served:  # after a soft restart, the Wi-Fi is already connected
             await web.serve(box)
             served = True
-            box.alert("Open http://%s.local or http://%s" % (box.settings.HOSTNAME, wlan.ifconfig()[0]))
+            box.notice("Open http://%s.local or http://%s" % (box.settings.HOSTNAME, wlan.ifconfig()[0]))
         for i, job in enumerate(jobs):
             if time.ticks_diff(time.ticks_ms(), due[i]) >= 0:
                 try:

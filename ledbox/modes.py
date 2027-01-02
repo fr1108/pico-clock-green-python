@@ -9,6 +9,7 @@ import time
 from array import array
 
 from . import ghost, scenes
+from .alive import Face
 from .changes2 import Deck
 from .dark import STEP_MS, Flock, Shade
 from .display import FULL, WIDTH, blank
@@ -40,47 +41,86 @@ class Mode:
         """Bottom button. Return True to use it instead of changing brightness."""
 
 
+def face_at(box, hour, minute, colon=True):
+    """A time, as columns of dots."""
+    if not box.settings.HOUR_24:
+        hour = hour % 12 or 12
+    return render_time(hour, minute, colon)
+
+
 def clock_face(box, colon=True):
     """The time now, as columns of dots."""
     t = time.localtime()
-    hour = t[3]
     if not box.settings.HOUR_24:
-        box.display.light("PM", hour >= 12)
-        box.display.light("AM", hour < 12)
-        hour = hour % 12 or 12
-    return render_time(hour, t[4], colon)
+        box.display.light("PM", t[3] >= 12)
+        box.display.light("AM", t[3] < 12)
+    return face_at(box, t[3], t[4], colon)
 
 
 class Clock(Mode):
-    """The time. Whenever it has changed since it was last on screen, the old time turns into
-    the new one, in a different way each time. Middle plays the next way now."""
+    """The time, with light, weather and a build-up to each new minute moving through it: see
+    alive.py. Whenever the time has changed since it was last on screen, the old one turns into the
+    new one, in a different way each time. Middle plays the next way now.
+
+    When it's been picked, it's the only thing on screen. When it's rotating, it keeps to a time
+    that lets the next thing finish before the minute changes.
+    """
 
     name = "clock"
     FRAME_MS = 40
+    ALIVE_MS = 50  # a frame between changes, when things move slowly
     READ_MS = 5000  # to show the time for after a change, even if its turn is over
+    LEAVE = 8, 22  # the seconds past a minute when its turn can end, if it's a long one
 
     def __init__(self):
         self._deck = Deck()
         self._last = None  # the time last shown, as columns of dots
         self._play = False
+        self.face = Face()
 
     def middle(self, box):
         self._play = True
 
+    def _over(self, box, end, now, second):
+        """Whether to make way for something else."""
+        if box.pinned == self.name or time.ticks_diff(end, now) > 0:
+            return False
+        return box.settings.CLOCK_SECONDS < 60 or self.LEAVE[0] <= second < self.LEAVE[1]
+
     async def show(self, box):
         end = time.ticks_add(time.ticks_ms(), box.settings.CLOCK_SECONDS * 1000)
-        while time.ticks_diff(end, time.ticks_ms()) > 0:
-            now = clock_face(box)
-            if self._play or self._last and self._last != now:
-                old, self._last, self._play = self._last or now, now, False
-                await self._change(box, old, now)
-                read = time.ticks_add(time.ticks_ms(), self.READ_MS)
+        face = self.face
+        moment = None  # the hour, minute and second on screen
+        beat = 0  # when the second began
+        while True:
+            now = time.ticks_ms()
+            t = time.localtime()
+            second = t[5]
+            if t[3:6] != moment:
+                beat = now
+                if not moment or t[3:5] != moment[:2]:
+                    columns = clock_face(box)
+                    later = t[3] * 60 + t[4] + 1
+                    after = face_at(box, later // 60 % 24, later % 60)
+                moment = t[3:6]
+            if self._play or self._last and self._last != columns:
+                old, self._last, self._play = self._last or columns, columns, False
+                await self._change(box, face.squeeze(old), face.squeeze(columns))
+                now = time.ticks_ms()
+                face.turn(now)
+                read = time.ticks_add(now, self.READ_MS)
                 if time.ticks_diff(read, end) > 0:
                     end = read
                 continue
-            self._last = now
-            box.display.draw(clock_face(box, time.localtime()[5] % 2 == 0))
-            await asyncio.sleep_ms(100)
+            self._last = columns
+            if self._over(box, end, now, second):
+                break
+            light = blank()
+            since = min(999, time.ticks_diff(now, beat))
+            face.weather(box.weather)
+            face.draw(light, now, columns, since, 60000 - second * 1000 - since, after)
+            box.display.paint(scenes.levels(light))
+            await asyncio.sleep_ms(max(5, self.ALIVE_MS - time.ticks_diff(time.ticks_ms(), now)))
         room = box.hw.temperature()
         if room is not None:
             box.display.light("C", True)

@@ -47,14 +47,14 @@ async function api(cmd){
     return s;
   }catch(e){$('out').textContent='Problem: '+e.message}
 }
-function row(id,items,key,now){
+function row(id,items,key,now,names={}){
   $(id).replaceChildren(...items.map(v=>{
     const b=document.createElement('button');
-    b.textContent=v;b.className=v===now?'on':'';b.onclick=()=>api({[key]:v});return b;
+    b.textContent=names[v]||v;b.className=v===now?'on':'';b.onclick=()=>api({[key]:v});return b;
   }));
 }
 function draw(s){
-  row('modes',s.modes,'mode',s.mode);
+  row('modes',s.modes,'mode',s.mode,{auto:'clock + visits',clock:'just the clock'});
   row('pictures',s.pictures,'art',s.picture);
   row('rates',[100,120,120.5,125,150,240],'ghost_hz',s.ghost_hz);
   $('hz').textContent=s.ghost_hz.toFixed(2);$('tune').value=s.ghost_hz;
