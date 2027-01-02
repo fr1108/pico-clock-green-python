@@ -8,7 +8,7 @@ import asyncio
 import time
 from array import array
 
-from . import ghost, scenes
+from . import faces2, ghost, scenes
 from .alive import Face
 from .changes2 import Deck
 from .dark import STEP_MS, Flock, Shade
@@ -62,6 +62,9 @@ class Clock(Mode):
     alive.py. Whenever the time has changed since it was last on screen, the old one turns into the
     new one, in a different way each time. Middle plays the next way now.
 
+    It has other looks too: see faces.py. Hold middle to go between this one and mega, which has
+    a different one each minute.
+
     When it's been picked, it's the only thing on screen. When it's rotating, it keeps to a time
     that lets the next thing finish before the minute changes.
     """
@@ -77,9 +80,14 @@ class Clock(Mode):
         self._last = None  # the time last shown, as columns of dots
         self._play = False
         self.face = Face()
+        self._look = None  # the other look being shown, and its name
+        self._name = None
 
     def middle(self, box):
         self._play = True
+
+    def hold_middle(self, box):
+        box.wear(faces2.LIVING if box.face == faces2.USUAL else faces2.USUAL)
 
     def _over(self, box, end, now, second):
         """Whether to make way for something else."""
@@ -89,10 +97,52 @@ class Clock(Mode):
 
     async def show(self, box):
         end = time.ticks_add(time.ticks_ms(), box.settings.CLOCK_SECONDS * 1000)
-        face = self.face
+        while await (self._living if box.face == faces2.LIVING else self._other)(box, end):
+            pass  # until its turn is over, as another look was chosen
+        room = box.hw.temperature()
+        if room is not None:
+            box.display.light("C", True)
+            box.display.centre(render_number(round(room)))
+            await asyncio.sleep(3)
+
+    async def _other(self, box, end):
+        """Show one of the looks in faces.py or faces2.py. True if another was chosen, or False if its turn is over."""
+        name = box.face
+        if name != self._name:
+            self._look, self._name = dict(faces2.FACES)[name](box.settings.HOUR_24), name
+            self._play = False
+            self._look.enter(time.ticks_ms())
+        look = self._look
+        self._last = None  # the living clock needn't change from a time it didn't show
         moment = None  # the hour, minute and second on screen
         beat = 0  # when the second began
-        while True:
+        while box.face == name:
+            now = time.ticks_ms()
+            t = time.localtime()
+            if t[3:6] != moment:
+                beat = now
+                if not moment or t[3:5] != moment[:2]:
+                    clock_face(box)  # for AM and PM
+                moment = t[3:6]
+            light = blank()
+            look.weather = box.weather
+            look.draw(light, now, t[3], t[4], t[5] * 1000 + min(999, time.ticks_diff(now, beat)))
+            if self._play:
+                self._play = False
+                look.play(now)
+            elif not look.busy(now) and self._over(box, end, now, t[5]):
+                return False
+            box.display.paint(scenes.levels(light))
+            await asyncio.sleep_ms(max(5, self.FRAME_MS - time.ticks_diff(time.ticks_ms(), now)))
+        return True
+
+    async def _living(self, box, end):
+        """Show the usual look. True if another was chosen, or False if its turn is over."""
+        face = self.face
+        self._name = self._look = None
+        moment = None  # the hour, minute and second on screen
+        beat = 0  # when the second began
+        while box.face == faces2.LIVING:
             now = time.ticks_ms()
             t = time.localtime()
             second = t[5]
@@ -114,24 +164,20 @@ class Clock(Mode):
                 continue
             self._last = columns
             if self._over(box, end, now, second):
-                break
+                return False
             light = blank()
             since = min(999, time.ticks_diff(now, beat))
             face.weather(box.weather)
             face.draw(light, now, columns, since, 60000 - second * 1000 - since, after)
             box.display.paint(scenes.levels(light))
             await asyncio.sleep_ms(max(5, self.ALIVE_MS - time.ticks_diff(time.ticks_ms(), now)))
-        room = box.hw.temperature()
-        if room is not None:
-            box.display.light("C", True)
-            box.display.centre(render_number(round(room)))
-            await asyncio.sleep(3)
+        return True
 
     async def _change(self, box, old, new):
         _, change, length = self._deck.deal()
         draw = change(old, new)
         start = time.ticks_ms()
-        while not self._play:  # pressing middle again goes on to the next
+        while not self._play and box.face == faces2.LIVING:  # middle again goes on to the next
             now = time.ticks_ms()
             t = time.ticks_diff(now, start)
             if t >= length:

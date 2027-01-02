@@ -14,13 +14,15 @@ from array import array
 
 from fake import FakeHardware
 from ledbox import box as box_module
-from ledbox import alive, changes2, eggs, feeds, font, ghost, modes, net, settings, web
+from ledbox import alive, changes2, eggs, faces, faces2, feeds, font, ghost, modes, net, settings, web
 
 box_module.STATE_FILE = "/tmp/ledbox-test-state.json"
-try:
-    os.remove(box_module.STATE_FILE)
-except OSError:
-    pass
+
+
+def forget():
+    """Each test starts with a box that has only the living clock saved."""
+    with open(box_module.STATE_FILE, "w") as f:
+        json.dump({"face": "living"}, f)
 
 RSS = """<rss><channel><title>Not a headline</title><item><title><![CDATA[Tea & "cake"]]></title>
 <description>x</description></item><item><title>Caf\u00e9 &#163;5 &amp; up</title></item>
@@ -336,7 +338,7 @@ def test_changes():
                     assert apart(light, old) < 80, name
             assert apart(light, new) < 30, name
             assert was == (bytes(old), bytes(new)), name
-    assert len(changes2.NAMES) == len(set(changes2.NAMES)) == 30
+    assert len(changes2.NAMES) == len(set(changes2.NAMES)) == 29
 
 
 def test_changes_do_not_repeat():
@@ -447,6 +449,151 @@ def test_living_time_is_easy_to_read():
                             assert [light[y * 22 + x] > 0 for y in range(7)] == [now[x] >> y & 1 > 0 for y in range(7)]
             finally:
                 alive._another = another
+
+
+def test_faces_tell_the_time():
+    """Over a minute, each face has all of the right dots bright on average, and the rest dim."""
+    for name, Look in faces2.FACES[1:]:
+        for h, m in ((12, 34), (23, 59), (9, 9), (0, 0)):
+            look = Look()
+            total, clear, frames = [0] * 154, 0, 0
+            want = dots(look.face(h, m))
+            middle = lambda i: 9 <= i % 22 <= 12
+            # The bats and the snake have the edges to themselves
+            edge = lambda i: name in ("pong", "snake", "studio") and (i % 22 in (0, 1, 21, 20) or i // 22 in (0, 6))
+            lit = [i for i, w in enumerate(want) if w and not middle(i)]
+            unlit = [i for i, w in enumerate(want) if not w and not middle(i) and not edge(i)]
+            for ms in range(0, 54000, 130):
+                light = bytearray(154)
+                look.draw(light, ms, h, m, ms)
+                assert len(light) == 154
+                total = [a + b for a, b in zip(total, light)]
+                clear += sum(light[i] >= 90 for i in lit) > 0.9 * len(lit)
+                frames += 1
+            on, off = min(total[i] // frames for i in lit), max(total[i] // frames for i in unlit)
+            assert on >= 90 and on > 1.6 * off, (name, h, m, on, off)
+            least = {"melt": 0.7, "blast": 0.7, "tetris": 0.45, "bricks": 0.5, "dance": 0.5}.get(name, 0.97)
+            assert clear > least * frames, (name, h, m, clear / frames)
+    assert faces.Drums(False).digits(0, 5) == (1, 2, 0, 5) and faces.Drums(False).hour(13) == 1
+
+
+def test_faces_change_on_time():
+    """Whatever the hour, and however long they were away, they end up right, and play as well."""
+    for name, Look in faces2.FACES:
+        for h, m, away in ((12, 34, 0), (12, 59, 0), (23, 59, 0), (23, 50, 30), (8, 20, 500)):
+            look = Look()
+            t = faces.TICKS - 62000  # the count starts again in the middle
+            for ms in range(50000, 60000, 40):
+                look.draw(bytearray(154), t + ms & faces.TICKS, h, m, ms)
+            h, m = faces._after(h, m, 1 + away)
+            t += 60000
+            right = 0
+            for ms in range(0, 9000, 40):
+                light = bytearray(154)
+                look.draw(light, t + ms & faces.TICKS, h, m, ms)
+                if ms == 5200:
+                    look.play(t + ms & faces.TICKS)
+                if 4700 < ms < 5200:
+                    want = dots((look._act if name == "mega" else look).face(h, m))
+                    right = max(right, sum(light[i] >= 90 for i, w in enumerate(want) if w and i % 22 not in (10, 11)) /
+                                sum(1 for i, w in enumerate(want) if w and i % 22 not in (10, 11)))
+            assert right > 0.8, (name, h, m, right)
+
+
+def test_mega_goes_round_them_all():
+    """A different face each minute, and each change starts and ends on the right time."""
+    mega = faces2.Mega()
+    looks, t = [], 0
+    for n in range(40):
+        h, m = faces._after(22, 50, n)
+        before = mega._act and mega._act.face(*mega._now)
+        for ms in list(range(0, 6000, 40)) + list(range(6000, 60000, 2000)):
+            light = bytearray(154)
+            mega.draw(light, t + ms, h, m, ms)
+            if before and mega._change and ms in (0, mega._length // 40 * 40):
+                # Some are still settling, or have just begun, so most of it will do
+                want = [i for i, w in enumerate(dots(before if ms == 0 else mega._act.face(h, m))) if w]
+                assert sum(light[i] > 60 for i in want) > 0.6 * len(want), (type(mega._act), ms)
+        looks.append(type(mega._act).__name__)
+        t += 60000
+    assert len(set(looks)) == len(faces2.FACES) and "Living" in looks
+    for n in range(len(looks) - 8):
+        assert len(set(looks[n:n + 9])) == 9, looks[n:n + 9]
+    mega.play(t)  # goes on at once, in the same minute
+    act = mega._act
+    assert mega.busy(t)
+    mega.draw(bytearray(154), t, h, m, 30000)
+    assert mega._act is not act and mega._change
+
+
+def test_snake_keeps_off_the_time():
+    snake = faces2.Snake()
+    longest = 0
+    for ms in range(0, 60000, 130):
+        light = bytearray(154)
+        snake.draw(light, ms, 12, 34, ms)
+        body = snake._body
+        assert all(p in snake._free for p in body)
+        assert all(abs(a - b) in (1, 22) for a, b in zip(body, body[1:])), body
+        longest = max(longest, len(body))
+    assert longest > 8
+
+
+def test_pong_is_fair():
+    """Bats meet every ball but the last of the minute, which gets past the side that loses the point."""
+    for m in (20, 59):
+        look = faces.Pong()
+        for ms in range(0, 60000, 20):
+            look.draw(bytearray(154), ms, 9, m, ms)
+            leg, gone = divmod(ms, look.LEG_MS)
+            if gone == look.LEG_MS - 20 and leg:
+                side = 1 if (leg == 39) == (m == 59) and leg == 39 else 0 if leg == 39 else leg + 1 + (m == 59) & 1
+                miss = abs(look._bats[side][1] - look._bounce(look._path[1]))
+                assert miss > 30 if leg == 39 else miss <= 12, (m, leg, miss)
+
+
+async def test_choosing_a_face():
+    async def check(box):
+        assert box.face == "living" and box.current == "clock"
+        for name in ("mega", "living"):
+            await press(box, 1, 700)
+            assert box.face == name
+        for name in faces2.NAMES + ["living"]:
+            box.command({"face": name})
+            await asyncio.sleep_ms(60)
+            assert box.status()["face"] == name and box.pinned is None, name
+            await press(box, 1)
+            await asyncio.sleep_ms(100)
+            assert box.current == "clock" and any(box.hw.rows[1:8]), name
+        box.command({"mode": "art"})
+        await asyncio.sleep_ms(100)
+        box.command({"face": "blast"})
+        await asyncio.sleep_ms(100)
+        assert box.current == box.pinned == "clock"
+        settings.CLOCK_SECONDS = 1
+        box.command({"mode": "auto"})
+        box.message = "Hello there. " * 20
+        for _ in range(200):  # its entrance, and 3 seconds of the temperature
+            await asyncio.sleep_ms(50)
+            if box.current != "clock":
+                break
+        assert box.current != "clock"  # its turn still ends
+        box.command({"face": "pong"})
+        await asyncio.sleep_ms(100)
+        assert box.current == "clock" and box.pinned is None
+        try:
+            box.command({"face": "sundial"})
+            assert False
+        except ValueError:
+            pass
+        assert box.problem is None, box.problem
+
+    box = new_box()
+    settings.CLOCK_SECONDS = 30
+    await running(box, check)
+    assert new_box().face == "pong"
+    os.remove(box_module.STATE_FILE)
+    assert new_box().face == "mega"
 
 
 def test_weather_outside():
@@ -1008,6 +1155,7 @@ async def test_web():
 failed = 0
 for name, test in sorted(globals().items()):
     if name.startswith("test_"):
+        forget()
         try:
             result = test()
             if hasattr(result, "send"):

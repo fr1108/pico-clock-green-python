@@ -24,7 +24,7 @@ files = {f"ledbox/{p.name}": p.read_text() for p in sorted((top / "ledbox").glob
 for name in ("sim.py", "llm.py"):
     files[name] = (here / name).read_text()
 (out / "firmware.json").write_text(json.dumps(files))
-for name in ("index.html", "gallery.html", "ghost.html", "changes.html", "clock.html", "sample.json"):
+for name in ("index.html", "gallery.html", "ghost.html", "changes.html", "clock.html", "faces.html", "sample.json"):
     shutil.copy(here / name, out / name)
 native = top / "native" / "llm"
 # As JSON, because some web hosts won't serve a .bin to everyone.

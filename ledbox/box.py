@@ -3,7 +3,7 @@ import asyncio
 import json
 import time
 
-from . import eggs, ghost, scenes
+from . import eggs, faces2, ghost, scenes
 from .display import WIDTH, Display
 from .font import render
 from .modes import MODES
@@ -56,12 +56,15 @@ class Box:
         self.utc_offset = state.get("utc_offset")
         mode = state.get("mode")
         self.pinned = mode if mode in self.modes else None
+        face = state.get("face")
+        self.face = face if face in faces2.NAMES else faces2.USUAL  # how the clock looks
 
     def _save(self):
         with open(STATE_FILE, "w") as f:
             json.dump({
                 "message": self.message, "secret": self.secret, "ghost_hz": self.ghost_hz,
                 "utc_offset": self.utc_offset, "mode": self._saved,
+                "face": self.face,
             }, f)
 
     def _remember(self):
@@ -86,6 +89,17 @@ class Box:
         """Stay on one mode, or rotate if `name` is None."""
         self.pinned = name
         self.restart()
+
+    def wear(self, face):
+        """Choose how the clock looks, and show it."""
+        if face != self.face:
+            self.face = face
+            self._save()
+        if self.pinned not in (None, "clock") or "clock" not in self.settings.ROTATION:
+            self.pick("clock")
+        elif self.current != "clock":
+            self._home = False  # the clock is next
+            self.restart()
 
     def alert(self, text, times=1, beep=False):
         """Interrupt with `text`, then carry on. Alerts queue behind each other."""
@@ -206,7 +220,7 @@ class Box:
         for key in c:
             if key not in ("say", "times", "beep", "message", "mode", "brightness",
                            "timer", "news", "weather", "time", "story", "brain", "art",
-                           "ghost", "ghost_hz", "update"):
+                           "ghost", "ghost_hz", "update", "face"):
                 raise ValueError("unknown command: %s" % key)
         if "mode" in c and c["mode"] != AUTO and c["mode"] not in self.modes:
             raise ValueError("unknown mode")
@@ -220,6 +234,8 @@ class Box:
             raise ValueError("brain is true or false")
         if "art" in c and c["art"] not in scenes.NAMES + [""]:
             raise ValueError("no such picture")
+        if "face" in c and c["face"] not in faces2.NAMES:
+            raise ValueError("no such clock")
         if "ghost" in c and not isinstance(c["ghost"], str):
             raise ValueError("ghost is the words to hide")
         hz = c.get("ghost_hz", ghost.USUAL)
@@ -265,6 +281,8 @@ class Box:
             self.pick("ghost")
         if "mode" in c:
             self.pick(None if c["mode"] == AUTO else c["mode"])
+        if "face" in c:
+            self.wear(c["face"])
         if c.get("say"):
             times = c.get("times", 1)
             if not isinstance(times, int):
@@ -275,6 +293,8 @@ class Box:
         return {
             "mode": self.pinned or AUTO,
             "showing": self.current,
+            "face": self.face,
+            "faces": faces2.NAMES,
             "message": self.message,
             "ghost": self.secret,
             "ghost_hz": self.ghost_hz,
