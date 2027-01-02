@@ -51,7 +51,7 @@ To make your own, see `ledbox/changes.py`, or `ledbox/alive.py` for the rest of 
 
 ### Mega, and the other faces
 
-Everything above is the `living` clock. `mega`, which it starts on, goes round that and ten more: a
+Everything above is the `living` clock. `mega`, which it starts on, goes round that and 21 more: a
 different one each minute, in a shuffled order, each turning into the next in one of those 29 ways.
 Hold the middle button while the time is showing to go between `mega` and `living`. To stay on one
 face, choose it on the control page. The box remembers your choice after a restart.
@@ -70,6 +70,17 @@ face, choose it on the control page. The box remembers your choice after a resta
 | `drums` | Numbers on drums that creep, then roll into place | Spins them |
 | `studio` | A line of light goes round the edge once a minute, a step each second | Sends a light round |
 | `alarm` | An 80s clock radio, with the unlit segments just showing | Tests the segments |
+| `radar` | A hand sweeps round, lighting up the time and bringing in each new one | Adds blips |
+| `lighthouse` | A wide beam swings across in the dark | |
+| `scanner` | A light goes from side to side, leaving a trail | |
+| `sonar` | A ping spreads out from the middle, and the time echoes | |
+| `cycles` | Two light cycles go round the time until one crashes | Crashes one |
+| `pinball` | A ball pings about, and each digit flashes when it's hit | Adds a ball, up to 4 |
+| `scope` | The time flattens into a wave, which bends into the time again | Does it now |
+| `etch` | One line draws the time, then it's shaken until it's gone | Does it now |
+| `printer` | A print head goes to and fro, printing the time a row at a time | Does it now |
+| `laser` | A laser cuts the time out of a metal plate | Does it now |
+| `magnet` | Iron filings crawl about, then snap into the time | Does it now |
 
 To make your own, see `ledbox/faces.py`.
 
@@ -278,7 +289,7 @@ class Hello(Mode):
 | `ledbox/display.py`, `font.py` | Drawing, with 8 brightness levels a dot, and text |
 | `ledbox/modes.py` | What it can show |
 | `ledbox/alive.py` | Light, weather and build-ups in the digits between changes |
-| `ledbox/faces.py`, `faces2.py` | The clock's other faces |
+| `ledbox/faces.py`, `faces2.py` to `faces4.py`, `mega.py` | The clock's other faces |
 | `ledbox/changes.py`, `changes2.py` | How the clock changes each minute |
 | `ledbox/scenes.py` | The moving pictures |
 | `ledbox/dark.py` | Put Out the Light: reading a hand from the light sensor, and moving the lights |

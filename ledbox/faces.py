@@ -1,7 +1,7 @@
 """Other looks for the clock. Each is a whole clock, with its own way of changing the minute.
 
-"living" is in alive.py and changes.py, and there are more of these in faces2.py, along with "mega",
-which goes round them all. To add another, write a class like these and add it to FACES there. `draw` is given a black frame, as in scenes.py, and has to leave the time on it:
+"living" is in alive.py and changes.py, and there are more of these in faces2.py to faces4.py. "mega", in mega.py, goes round
+them all. To add another, write a class like these and add it to FACES there. `draw` is given a black frame, as in scenes.py, and has to leave the time on it:
 
 - `t` is a count of milliseconds, for things that carry on from minute to minute
 - `h` and `m` are the time, with `h` from 0 to 23
@@ -40,6 +40,10 @@ class Look:
     def enter(self, t):
         """It's just been chosen."""
         self.play(t)
+
+    def arrive(self, t, old):
+        """It's taking over in mega from a clock showing `old`. True if it will bring in the new time itself."""
+        return False
 
     def busy(self, t):
         """Whether it's in the middle of something that shouldn't be cut short."""

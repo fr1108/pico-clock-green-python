@@ -1,9 +1,10 @@
 """The box itself: decides what is on screen, and handles buttons and commands."""
 import asyncio
+import gc
 import json
 import time
 
-from . import eggs, faces2, ghost, scenes
+from . import eggs, ghost, mega, scenes
 from .display import WIDTH, Display
 from .font import render
 from .modes import MODES
@@ -57,7 +58,7 @@ class Box:
         mode = state.get("mode")
         self.pinned = mode if mode in self.modes else None
         face = state.get("face")
-        self.face = face if face in faces2.NAMES else faces2.USUAL  # how the clock looks
+        self.face = face if face in mega.NAMES else mega.USUAL  # how the clock looks
 
     def _save(self):
         with open(STATE_FILE, "w") as f:
@@ -234,7 +235,7 @@ class Box:
             raise ValueError("brain is true or false")
         if "art" in c and c["art"] not in scenes.NAMES + [""]:
             raise ValueError("no such picture")
-        if "face" in c and c["face"] not in faces2.NAMES:
+        if "face" in c and c["face"] not in mega.NAMES:
             raise ValueError("no such clock")
         if "ghost" in c and not isinstance(c["ghost"], str):
             raise ValueError("ghost is the words to hide")
@@ -290,11 +291,13 @@ class Box:
             self.alert(str(c["say"])[:500], min(max(times, 1), 10), bool(c.get("beep")))
 
     def status(self):
+        gc.collect()
         return {
+            "memory": gc.mem_free(),
             "mode": self.pinned or AUTO,
             "showing": self.current,
             "face": self.face,
-            "faces": faces2.NAMES,
+            "faces": mega.NAMES,
             "message": self.message,
             "ghost": self.secret,
             "ghost_hz": self.ghost_hz,
